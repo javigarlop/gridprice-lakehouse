@@ -1,0 +1,154 @@
+import os
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from gridprice.ingestion import entsoe
+
+FETCHED_AT = datetime(2026, 11, 24, 13, 0, tzinfo=UTC)
+
+
+class FakeClient:
+    """Returns a price per MTU, plus one at `end` as entsoe-py does."""
+
+    def __init__(self, freq: str = "15min", drop: int | None = None) -> None:
+        self.freq = freq
+        self.drop = drop
+        self.calls: list[tuple[str, pd.Timestamp, pd.Timestamp]] = []
+
+    def query_day_ahead_prices(
+        self, country_code: str, start: pd.Timestamp, end: pd.Timestamp
+    ) -> pd.Series:
+        self.calls.append((country_code, start, end))
+        index = pd.date_range(start, end, freq=self.freq, inclusive="both")
+        prices = pd.Series(range(len(index)), index=index, dtype="float64")
+        return prices.drop(prices.index[self.drop]) if self.drop is not None else prices
+
+
+@pytest.mark.parametrize(
+    ("day", "rows"),
+    [
+        (date(2026, 11, 23), 96),  # normal day
+        (date(2026, 10, 25), 100),  # autumn clock change: 25 hours
+        (date(2026, 3, 29), 92),  # spring clock change: 23 hours
+    ],
+)
+def test_one_row_per_quarter_hour_including_dst_days(day: date, rows: int) -> None:
+    frame = entsoe.fetch_day(FakeClient(), "NL", day, FETCHED_AT)
+
+    assert len(frame) == rows
+    assert set(frame["mtu_minutes"]) == {15}
+    assert frame["mtu_start_utc"].is_unique
+    assert frame["mtu_start_utc"].is_monotonic_increasing
+
+
+def test_hourly_history_keeps_its_resolution() -> None:
+    frame = entsoe.fetch_day(FakeClient(freq="60min"), "ES", date(2025, 9, 29), FETCHED_AT)
+
+    assert len(frame) == 24
+    assert set(frame["mtu_minutes"]) == {60}
+
+
+def test_window_is_the_market_day_stored_in_utc() -> None:
+    client = FakeClient()
+    frame = entsoe.fetch_day(client, "DE_LU", date(2026, 11, 23), FETCHED_AT)
+
+    assert client.calls[0][1] == pd.Timestamp("2026-11-23", tz="Europe/Brussels")
+    assert frame["mtu_start_utc"].iat[0] == pd.Timestamp("2026-11-22 23:00", tz="UTC")
+    assert frame["mtu_start_utc"].iat[-1] == pd.Timestamp("2026-11-23 22:45", tz="UTC")
+
+
+def test_columns_and_metadata() -> None:
+    frame = entsoe.fetch_day(FakeClient(), "ES", date(2026, 11, 23), FETCHED_AT)
+
+    assert list(frame.columns) == [
+        "bidding_zone",
+        "delivery_date",
+        "mtu_start_utc",
+        "mtu_minutes",
+        "price_eur_mwh",
+        "fetched_at_utc",
+    ]
+    assert set(frame["bidding_zone"]) == {"ES"}
+    assert set(frame["delivery_date"]) == {date(2026, 11, 23)}
+    assert frame["fetched_at_utc"].iat[0] == pd.Timestamp(FETCHED_AT)
+
+
+def test_missing_mtu_is_rejected() -> None:
+    client = FakeClient(drop=10)
+    day = date(2026, 11, 23)
+
+    with pytest.raises(ValueError, match="gap"):
+        entsoe.fetch_day(client, "ES", day, FETCHED_AT)
+
+
+def test_day_without_prices_in_its_window_is_rejected() -> None:
+    outside = pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-25"], tz="Europe/Brussels"))
+    day = date(2026, 11, 23)
+
+    with pytest.raises(ValueError, match="no prices"):
+        entsoe.to_frame(outside, "ES", day, FETCHED_AT)
+
+
+def test_rerun_overwrites_the_same_file(tmp_path: Path) -> None:
+    days = [date(2026, 11, 23)]
+    first = entsoe.run(FakeClient(), days, ["ES"], tmp_path)
+    second = entsoe.run(FakeClient(), days, ["ES"], tmp_path)
+
+    assert first == second
+    assert first[0] == tmp_path / "prices/ES/2026-11-23.parquet"
+    assert len(pd.read_parquet(first[0])) == 96
+    assert len(list(tmp_path.rglob("*.parquet"))) == 1
+
+
+def test_run_writes_one_file_per_zone_and_day(tmp_path: Path) -> None:
+    days = [date(2026, 11, 23), date(2026, 11, 24)]
+    paths = entsoe.run(FakeClient(), days, entsoe.ZONES, tmp_path)
+
+    assert len(paths) == 6
+    # The whole folder reads back as one table, with no columns duplicated from the paths.
+    combined = pd.read_parquet(tmp_path / "prices")
+    assert len(combined) == 6 * 96
+    assert list(combined.columns) == list(pd.read_parquet(paths[0]).columns)
+
+
+def test_args_default_to_tomorrow_for_all_zones() -> None:
+    args = entsoe.parse_args([])
+
+    assert args.date is None
+    assert args.days == 1
+    assert args.zones == list(entsoe.ZONES)
+    assert entsoe.tomorrow_in_market() > pd.Timestamp.now(tz="Europe/Brussels").date()
+
+
+def test_main_uses_the_real_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    created: list[dict[str, object]] = []
+
+    class StubClient(FakeClient):
+        def __init__(self, **kwargs: object) -> None:
+            created.append(kwargs)
+            super().__init__()
+
+    monkeypatch.setenv("ENTSOE_API_KEY", "test-token")
+    monkeypatch.setattr("entsoe.entsoe.EntsoePandasClient", StubClient)
+
+    assert entsoe.main(["--date", "2026-11-23", "--zones", "ES", "--out", str(tmp_path)]) == 0
+    assert created[0]["api_key"] == "test-token"
+    assert len(list(tmp_path.rglob("*.parquet"))) == 1
+
+
+@pytest.mark.entsoe
+@pytest.mark.skipif(not os.environ.get("ENTSOE_API_KEY"), reason="needs ENTSOE_API_KEY")
+@pytest.mark.parametrize(
+    ("day", "rows"),
+    [(date(2026, 11, 23), 96), (date(2026, 10, 25), 100), (date(2026, 3, 29), 92)],
+)
+def test_live_api_returns_quarter_hours(day: date, rows: int) -> None:
+    from entsoe.entsoe import EntsoePandasClient  # noqa: PLC0415
+
+    client = EntsoePandasClient(api_key=os.environ["ENTSOE_API_KEY"], timeout=60)
+    frame = entsoe.fetch_day(client, "ES", day, FETCHED_AT)
+
+    assert len(frame) == rows

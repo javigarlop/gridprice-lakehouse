@@ -7,7 +7,10 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 # Dependencies are pinned in Phase 1, after the version spikes.
-dependencies = []
+dependencies = [
+    "entsoe-py>=1.0.0",
+    "pyarrow>=26.0.1",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -51,6 +54,10 @@ python_version = "3.12"
 files = ["src"]
 strict = true
 
+[[tool.mypy.overrides]]
+module = ["entsoe.*", "pandas.*"]
+ignore_missing_imports = true
+
 [tool.coverage.run]
 source = ["gridprice"]
 branch = true
@@ -62,8 +69,9 @@ skip_empty = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not integration and not databricks'"
+addopts = "-ra --strict-markers -m 'not integration and not databricks and not entsoe'"
 markers = [
+    "entsoe: calls the live ENTSO-E API (needs ENTSOE_API_KEY; make test-entsoe)",
     "integration: needs the open-source twin running (make twin-up)",
     "databricks: runs against the Databricks workspace (profile gridprice)",
 ]

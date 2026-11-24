@@ -1,0 +1,47 @@
+name: Fetch prices
+
+# Day-ahead prices for tomorrow are published around 12:45 CET; fetch after that.
+# Free Edition has limited outbound internet, so the fetch runs here, not on Databricks.
+on:
+  schedule:
+    - cron: "30 13 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: First delivery day, YYYY-MM-DD (empty for tomorrow)
+        required: false
+      days:
+        description: Number of days to fetch (for backfills)
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fetch-prices
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked --no-dev
+      - name: Fetch ENTSO-E day-ahead prices
+        env:
+          ENTSOE_API_KEY: ${{ secrets.ENTSOE_API_KEY }}
+          DATE: ${{ inputs.date }}
+          DAYS: ${{ inputs.days || '1' }}
+        run: uv run python -m gridprice.ingestion.entsoe ${DATE:+--date "$DATE"} --days "$DAYS"
+      # Until the Unity Catalog Volume exists (Phase 1, step 4), keep the files as an artifact.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: landing-prices-${{ github.run_id }}
+          path: landing/prices
+          if-no-files-found: error
+          retention-days: 30
