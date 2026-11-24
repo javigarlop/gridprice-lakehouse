@@ -1,0 +1,46 @@
+# Secrets: any .env file except the committed example
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Spark, Delta and local data
+spark-warehouse/
+checkpoints/
+metastore_db/
+derby.log
+/data/
+/landing/
+
+# dbt
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+
+# Databricks bundles
+.databricks/
+
+# Dagster
+.dagster/
+orchestration/.dagster_home/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,17 @@
+[project]
+name = "gridprice-lakehouse"
+version = "0.1.0"
+description = "Governed lakehouse joining ENTSO-E day-ahead prices with synthetic smart-meter data: Delta Lake, Unity Catalog, Databricks and Dagster."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.13"
+# Dependencies are pinned in Phase 1, after the version spikes.
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gridprice"]
