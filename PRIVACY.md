@@ -11,6 +11,5 @@ No real personal data is collected, stored or processed, and none should ever be
 PII masking, tokenization vault and GDPR erasure flow exist to show how a real system would
 handle such data, and they are tested only against the synthetic records.
 
-The production target runs on Databricks Free Edition, which is for non-commercial use and
-whose terms allow Databricks to use workspace data. That's another reason only public and
-synthetic data goes into this project.
+The production target runs on Databricks Free Edition, a no-cost, non-commercial workspace
+with no SLA. That's another reason only public and synthetic data goes into this project.
