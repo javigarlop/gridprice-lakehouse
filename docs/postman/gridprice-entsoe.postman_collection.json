@@ -1,0 +1,623 @@
+{
+  "info": {
+    "name": "gridprice - ENTSO-E day-ahead prices",
+    "description": "Day-ahead prices from the ENTSO-E Transparency Platform, with the same filters as src/gridprice/ingestion/entsoe.py (via entsoe-py): contract A01, and sequence 1 for DE-LU.\n\nImport together with gridprice.postman_environment.json, select that environment, and put your token in `entsoe_token` (type: secret). Each response is checked by the collection test script; open the Visualize tab to see the prices.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Checks every response and shows the prices in the Visualize tab.",
+          "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+          "",
+          "const doc = xml2Json(pm.response.text());",
+          "const ack = doc.Acknowledgement_MarketDocument;",
+          "const md = doc.Publication_MarketDocument;",
+          "const list = (x) => (x === undefined ? [] : [].concat(x));",
+          "const MINUTES = { PT15M: 15, PT30M: 30, PT60M: 60 };",
+          "",
+          "if (ack) {",
+          "    pm.test('ENTSO-E returned prices', () => pm.expect.fail(JSON.stringify(ack.Reason)));",
+          "} else {",
+          "    // Curve type A03 leaves out a point when the price equals the previous one,",
+          "    // so missing positions are filled forward, as entsoe-py does.",
+          "    const series = list(md.TimeSeries).flatMap((ts) => list(ts.Period).map((p) => {",
+          "        const minutes = MINUTES[p.resolution];",
+          "        const start = new Date(p.timeInterval.start);",
+          "        const slots = (new Date(p.timeInterval.end) - start) / 60000 / minutes;",
+          "        const sent = new Map(list(p.Point).map((pt) => [Number(pt.position), Number(pt['price.amount'])]));",
+          "        const rows = [];",
+          "        let price = null;",
+          "        for (let pos = 1; pos <= slots; pos++) {",
+          "            if (sent.has(pos)) price = sent.get(pos);",
+          "            rows.push({ start_utc: new Date(start.getTime() + (pos - 1) * minutes * 60000).toISOString().slice(0, 16) + 'Z', price });",
+          "        }",
+          "        return {",
+          "            contract: ts['contract_MarketAgreement.type'],",
+          "            sequence: ts['classificationSequence_AttributeInstanceComponent.position'] || '-',",
+          "            resolution: p.resolution, slots, sent: sent.size, rows,",
+          "        };",
+          "    }));",
+          "",
+          "    console.log(series.map(({ rows, ...s }) => s));",
+          "    const expected = Number(pm.variables.get('expected_mtus'));",
+          "    if (expected) {",
+          "        pm.test('exactly one price series', () => pm.expect(series.length).to.equal(1));",
+          "        pm.test(`${expected} market time units`, () => pm.expect(series[0].slots).to.equal(expected));",
+          "        pm.test('every MTU has a price', () => pm.expect(series[0].rows.every((r) => r.price !== null)).to.be.true);",
+          "    }",
+          "",
+          "    pm.visualizer.set(`",
+          "      <style>body{font:13px system-ui;padding:8px} table{border-collapse:collapse;margin-bottom:16px}",
+          "      td,th{border:1px solid #ccc;padding:2px 8px;text-align:right} h3{margin:12px 0 4px}</style>",
+          "      {{#each series}}",
+          "        <h3>Series {{@index}}: contract {{contract}}, sequence {{sequence}}, {{resolution}},",
+          "            {{slots}} MTUs ({{sent}} points sent)</h3>",
+          "        <table><tr><th>MTU start (UTC)</th><th>EUR/MWh</th></tr>",
+          "        {{#each rows}}<tr><td>{{start_utc}}</td><td>{{price}}</td></tr>{{/each}}</table>",
+          "      {{/each}}`, { series });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://web-api.tp.entsoe.eu/api"
+    }
+  ],
+  "item": [
+    {
+      "name": "Normal day (2026-11-23)",
+      "item": [
+        {
+          "name": "ES",
+          "request": {
+            "method": "GET",
+            "description": "",
+            "url": {
+              "raw": "{{base_url}}?securityToken={{entsoe_token}}&documentType=A44&in_Domain=10YES-REE------0&out_Domain=10YES-REE------0&periodStart=202611222300&periodEnd=202611232300&contract_MarketAgreement.type=A01",
+              "host": [
+                "{{base_url}}"
+              ],
+              "query": [
+                {
+                  "key": "securityToken",
+                  "value": "{{entsoe_token}}"
+                },
+                {
+                  "key": "documentType",
+                  "value": "A44",
+                  "description": "Price document"
+                },
+                {
+                  "key": "in_Domain",
+                  "value": "10YES-REE------0"
+                },
+                {
+                  "key": "out_Domain",
+                  "value": "10YES-REE------0"
+                },
+                {
+                  "key": "periodStart",
+                  "value": "202611222300",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "periodEnd",
+                  "value": "202611232300",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "contract_MarketAgreement.type",
+                  "value": "A01",
+                  "description": "A01 = day-ahead auction. Without it, intraday auctions (A07) come back too."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('expected_mtus', 96);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "NL",
+          "request": {
+            "method": "GET",
+            "description": "",
+            "url": {
+              "raw": "{{base_url}}?securityToken={{entsoe_token}}&documentType=A44&in_Domain=10YNL----------L&out_Domain=10YNL----------L&periodStart=202611222300&periodEnd=202611232300&contract_MarketAgreement.type=A01",
+              "host": [
+                "{{base_url}}"
+              ],
+              "query": [
+                {
+                  "key": "securityToken",
+                  "value": "{{entsoe_token}}"
+                },
+                {
+                  "key": "documentType",
+                  "value": "A44",
+                  "description": "Price document"
+                },
+                {
+                  "key": "in_Domain",
+                  "value": "10YNL----------L"
+                },
+                {
+                  "key": "out_Domain",
+                  "value": "10YNL----------L"
+                },
+                {
+                  "key": "periodStart",
+                  "value": "202611222300",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "periodEnd",
+                  "value": "202611232300",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "contract_MarketAgreement.type",
+                  "value": "A01",
+                  "description": "A01 = day-ahead auction. Without it, intraday auctions (A07) come back too."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('expected_mtus', 96);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DE-LU",
+          "request": {
+            "method": "GET",
+            "description": "",
+            "url": {
+              "raw": "{{base_url}}?securityToken={{entsoe_token}}&documentType=A44&in_Domain=10Y1001A1001A82H&out_Domain=10Y1001A1001A82H&periodStart=202611222300&periodEnd=202611232300&contract_MarketAgreement.type=A01&classificationSequence_AttributeInstanceComponent.position=1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "query": [
+                {
+                  "key": "securityToken",
+                  "value": "{{entsoe_token}}"
+                },
+                {
+                  "key": "documentType",
+                  "value": "A44",
+                  "description": "Price document"
+                },
+                {
+                  "key": "in_Domain",
+                  "value": "10Y1001A1001A82H"
+                },
+                {
+                  "key": "out_Domain",
+                  "value": "10Y1001A1001A82H"
+                },
+                {
+                  "key": "periodStart",
+                  "value": "202611222300",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "periodEnd",
+                  "value": "202611232300",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "contract_MarketAgreement.type",
+                  "value": "A01",
+                  "description": "A01 = day-ahead auction. Without it, intraday auctions (A07) come back too."
+                },
+                {
+                  "key": "classificationSequence_AttributeInstanceComponent.position",
+                  "value": "1",
+                  "description": "DE-LU publishes two day-ahead series; 1 is SDAC, as entsoe-py uses."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('expected_mtus', 96);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Edge cases",
+      "item": [
+        {
+          "name": "Spring clock change: NL 2026-03-29 (23 h)",
+          "request": {
+            "method": "GET",
+            "description": "",
+            "url": {
+              "raw": "{{base_url}}?securityToken={{entsoe_token}}&documentType=A44&in_Domain=10YNL----------L&out_Domain=10YNL----------L&periodStart=202603282300&periodEnd=202603292200&contract_MarketAgreement.type=A01",
+              "host": [
+                "{{base_url}}"
+              ],
+              "query": [
+                {
+                  "key": "securityToken",
+                  "value": "{{entsoe_token}}"
+                },
+                {
+                  "key": "documentType",
+                  "value": "A44",
+                  "description": "Price document"
+                },
+                {
+                  "key": "in_Domain",
+                  "value": "10YNL----------L"
+                },
+                {
+                  "key": "out_Domain",
+                  "value": "10YNL----------L"
+                },
+                {
+                  "key": "periodStart",
+                  "value": "202603282300",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "periodEnd",
+                  "value": "202603292200",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "contract_MarketAgreement.type",
+                  "value": "A01",
+                  "description": "A01 = day-ahead auction. Without it, intraday auctions (A07) come back too."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('expected_mtus', 92);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Autumn clock change: DE-LU 2026-10-25 (25 h)",
+          "request": {
+            "method": "GET",
+            "description": "",
+            "url": {
+              "raw": "{{base_url}}?securityToken={{entsoe_token}}&documentType=A44&in_Domain=10Y1001A1001A82H&out_Domain=10Y1001A1001A82H&periodStart=202610242200&periodEnd=202610252300&contract_MarketAgreement.type=A01&classificationSequence_AttributeInstanceComponent.position=1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "query": [
+                {
+                  "key": "securityToken",
+                  "value": "{{entsoe_token}}"
+                },
+                {
+                  "key": "documentType",
+                  "value": "A44",
+                  "description": "Price document"
+                },
+                {
+                  "key": "in_Domain",
+                  "value": "10Y1001A1001A82H"
+                },
+                {
+                  "key": "out_Domain",
+                  "value": "10Y1001A1001A82H"
+                },
+                {
+                  "key": "periodStart",
+                  "value": "202610242200",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "periodEnd",
+                  "value": "202610252300",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "contract_MarketAgreement.type",
+                  "value": "A01",
+                  "description": "A01 = day-ahead auction. Without it, intraday auctions (A07) come back too."
+                },
+                {
+                  "key": "classificationSequence_AttributeInstanceComponent.position",
+                  "value": "1",
+                  "description": "DE-LU publishes two day-ahead series; 1 is SDAC, as entsoe-py uses."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('expected_mtus', 100);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Last hourly day: ES 2025-09-30",
+          "request": {
+            "method": "GET",
+            "description": "",
+            "url": {
+              "raw": "{{base_url}}?securityToken={{entsoe_token}}&documentType=A44&in_Domain=10YES-REE------0&out_Domain=10YES-REE------0&periodStart=202509292200&periodEnd=202509302200&contract_MarketAgreement.type=A01",
+              "host": [
+                "{{base_url}}"
+              ],
+              "query": [
+                {
+                  "key": "securityToken",
+                  "value": "{{entsoe_token}}"
+                },
+                {
+                  "key": "documentType",
+                  "value": "A44",
+                  "description": "Price document"
+                },
+                {
+                  "key": "in_Domain",
+                  "value": "10YES-REE------0"
+                },
+                {
+                  "key": "out_Domain",
+                  "value": "10YES-REE------0"
+                },
+                {
+                  "key": "periodStart",
+                  "value": "202509292200",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "periodEnd",
+                  "value": "202509302200",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "contract_MarketAgreement.type",
+                  "value": "A01",
+                  "description": "A01 = day-ahead auction. Without it, intraday auctions (A07) come back too."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('expected_mtus', 24);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "First 15-minute day: ES 2025-10-01",
+          "request": {
+            "method": "GET",
+            "description": "",
+            "url": {
+              "raw": "{{base_url}}?securityToken={{entsoe_token}}&documentType=A44&in_Domain=10YES-REE------0&out_Domain=10YES-REE------0&periodStart=202509302200&periodEnd=202510012200&contract_MarketAgreement.type=A01",
+              "host": [
+                "{{base_url}}"
+              ],
+              "query": [
+                {
+                  "key": "securityToken",
+                  "value": "{{entsoe_token}}"
+                },
+                {
+                  "key": "documentType",
+                  "value": "A44",
+                  "description": "Price document"
+                },
+                {
+                  "key": "in_Domain",
+                  "value": "10YES-REE------0"
+                },
+                {
+                  "key": "out_Domain",
+                  "value": "10YES-REE------0"
+                },
+                {
+                  "key": "periodStart",
+                  "value": "202509302200",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "periodEnd",
+                  "value": "202510012200",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "contract_MarketAgreement.type",
+                  "value": "A01",
+                  "description": "A01 = day-ahead auction. Without it, intraday auctions (A07) come back too."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('expected_mtus', 96);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "ES without the day-ahead filter (shows intraday auctions)",
+          "request": {
+            "method": "GET",
+            "description": "Returns 4 series: the day-ahead auction (A01) and three intraday auctions (A07, sequences 1-3).",
+            "url": {
+              "raw": "{{base_url}}?securityToken={{entsoe_token}}&documentType=A44&in_Domain=10YES-REE------0&out_Domain=10YES-REE------0&periodStart=202611222300&periodEnd=202611232300",
+              "host": [
+                "{{base_url}}"
+              ],
+              "query": [
+                {
+                  "key": "securityToken",
+                  "value": "{{entsoe_token}}"
+                },
+                {
+                  "key": "documentType",
+                  "value": "A44",
+                  "description": "Price document"
+                },
+                {
+                  "key": "in_Domain",
+                  "value": "10YES-REE------0"
+                },
+                {
+                  "key": "out_Domain",
+                  "value": "10YES-REE------0"
+                },
+                {
+                  "key": "periodStart",
+                  "value": "202611222300",
+                  "description": "yyyyMMddHHmm, UTC"
+                },
+                {
+                  "key": "periodEnd",
+                  "value": "202611232300",
+                  "description": "yyyyMMddHHmm, UTC"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Any day and zone ({{delivery_date}})",
+      "request": {
+        "method": "GET",
+        "description": "Set delivery_date (YYYY-MM-DD) and zone_eic in the environment. The pre-request script works out the UTC window. For DE-LU, enable the sequence parameter.",
+        "url": {
+          "raw": "{{base_url}}?securityToken={{entsoe_token}}&documentType=A44&in_Domain={{zone_eic}}&out_Domain={{zone_eic}}&periodStart={{period_start}}&periodEnd={{period_end}}&contract_MarketAgreement.type=A01",
+          "host": [
+            "{{base_url}}"
+          ],
+          "query": [
+            {
+              "key": "securityToken",
+              "value": "{{entsoe_token}}"
+            },
+            {
+              "key": "documentType",
+              "value": "A44",
+              "description": "Price document"
+            },
+            {
+              "key": "in_Domain",
+              "value": "{{zone_eic}}"
+            },
+            {
+              "key": "out_Domain",
+              "value": "{{zone_eic}}"
+            },
+            {
+              "key": "periodStart",
+              "value": "{{period_start}}",
+              "description": "yyyyMMddHHmm, UTC"
+            },
+            {
+              "key": "periodEnd",
+              "value": "{{period_end}}",
+              "description": "yyyyMMddHHmm, UTC"
+            },
+            {
+              "key": "contract_MarketAgreement.type",
+              "value": "A01",
+              "description": "A01 = day-ahead auction. Without it, intraday auctions (A07) come back too."
+            },
+            {
+              "key": "classificationSequence_AttributeInstanceComponent.position",
+              "value": "1",
+              "disabled": true,
+              "description": "Enable for DE-LU (10Y1001A1001A82H)."
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Turns {{delivery_date}} (a CET/CEST market day) into the UTC window ENTSO-E expects.",
+              "// Local midnight is CEST (UTC+2) from the day after the last Sunday of March",
+              "// through the last Sunday of October, and CET (UTC+1) otherwise.",
+              "const lastSunday = (year, month) => {",
+              "    const t = new Date(Date.UTC(year, month + 1, 0));",
+              "    return Date.UTC(year, month, t.getUTCDate() - t.getUTCDay());",
+              "};",
+              "const offsetHours = (day) => {",
+              "    const year = new Date(day).getUTCFullYear();",
+              "    return day > lastSunday(year, 2) && day <= lastSunday(year, 9) ? 2 : 1;",
+              "};",
+              "const fmt = (t) => new Date(t).toISOString().replace(/[-:T]/g, '').slice(0, 12);",
+              "const [y, m, d] = pm.variables.get('delivery_date').split('-').map(Number);",
+              "const day = Date.UTC(y, m - 1, d);",
+              "const next = day + 86400000;",
+              "pm.variables.set('period_start', fmt(day - offsetHours(day) * 3600000));",
+              "pm.variables.set('period_end', fmt(next - offsetHours(next) * 3600000));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
