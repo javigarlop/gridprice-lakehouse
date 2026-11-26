@@ -20,6 +20,10 @@ sync:
 variables:
   catalog:
     description: Unity Catalog catalog for this environment
+  ci_principal:
+    description: Application ID of the gridprice-ci service principal (make ci-identity)
+    lookup:
+      service_principal: gridprice-ci
 
 targets:
   # Not `mode: development`: that mode prefixes schema names with the developer's
@@ -39,3 +43,17 @@ targets:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
     variables:
       catalog: gridprice_prod
+    # GitHub Actions uploads the daily price files into the prod Volume as
+    # gridprice-ci. It gets only what that needs; USE CATALOG is granted by
+    # make ci-identity, because the catalog is outside the bundle.
+    resources:
+      schemas:
+        landing:
+          grants:
+            - principal: ${var.ci_principal}
+              privileges: [USE_SCHEMA]
+      volumes:
+        raw:
+          grants:
+            - principal: ${var.ci_principal}
+              privileges: [READ_VOLUME, WRITE_VOLUME]
