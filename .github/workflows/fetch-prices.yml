@@ -38,10 +38,19 @@ jobs:
           DATE: ${{ inputs.date }}
           DAYS: ${{ inputs.days || '1' }}
         run: uv run python -m gridprice.ingestion.entsoe ${DATE:+--date "$DATE"} --days "$DAYS"
-      # Until the Unity Catalog Volume exists (Phase 1, step 4), keep the files as an artifact.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: landing-prices-${{ github.run_id }}
-          path: landing/prices
-          if-no-files-found: error
-          retention-days: 30
+      # Same CLI version as local development.
+      - uses: databricks/setup-cli@12452ad4003a2dd61d5a7cee30bc068f750a2e00 # v1.27.0
+      # Signs in as the gridprice-ci service principal (make ci-identity, make rotate-ci-secret),
+      # which may only write to the prod landing Volume.
+      - name: Upload to the prod landing Volume
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+        # Each run gets its own folder: a file arrival trigger ignores overwritten files, so a
+        # re-fetched day must land as a new file. Silver keeps the latest by fetched_at_utc.
+        run: |
+          databricks current-user me -o json | jq -r '"Signed in as \(.displayName)"'
+          target="dbfs:/Volumes/gridprice_prod/landing/raw/prices/run=$(date -u +%Y%m%dT%H%M%SZ)"
+          databricks fs mkdirs "$target"
+          databricks fs cp -r landing/prices "$target"

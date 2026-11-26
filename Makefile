@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices test-entsoe catalogs validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices test-entsoe catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -42,6 +42,12 @@ check: lint cov audit ## Run every quality check
 
 catalogs: ## Create the dev and prod catalogs (once, before the first deploy)
 	infra/databricks/run-sql.sh infra/databricks/catalogs.sql
+
+ci-identity: ## Create the gridprice-ci service principal that GitHub Actions signs in as
+	infra/databricks/ci-identity.sh
+
+rotate-ci-secret: ## New OAuth secret for gridprice-ci, stored as GitHub secrets (run on purpose)
+	infra/databricks/rotate-ci-secret.sh
 
 validate: ## Validate the bundle for both targets
 	databricks bundle validate --strict -t dev -p $(DATABRICKS_PROFILE)
