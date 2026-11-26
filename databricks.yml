@@ -1,0 +1,41 @@
+# Declarative Automation Bundle for gridprice-lakehouse on Databricks Free Edition.
+# Free Edition has one workspace, so dev and prod are separate catalogs in it.
+# The workspace comes from your CLI profile: run commands with --profile gridprice
+# (see the Makefile), so no host is committed here.
+bundle:
+  name: gridprice
+
+include:
+  - resources/*.yml
+
+# Files that never run on Databricks stay out of the workspace copy.
+# (Git-ignored files, such as .env and landing/, are never uploaded.)
+sync:
+  exclude:
+    - .claude
+    - .github
+    - docs
+    - tests
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for this environment
+
+targets:
+  # Not `mode: development`: that mode prefixes schema names with the developer's
+  # name (dev_<user>_landing), which isn't needed when each environment has its
+  # own catalog. The parts of it we want are set as presets instead.
+  dev:
+    default: true
+    presets:
+      trigger_pause_status: PAUSED
+    variables:
+      catalog: gridprice_dev
+
+  prod:
+    mode: production
+    workspace:
+      # One copy per target, wherever it is deployed from.
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: gridprice_prod
