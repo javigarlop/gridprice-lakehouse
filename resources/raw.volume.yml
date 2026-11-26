@@ -1,0 +1,8 @@
+resources:
+  volumes:
+    raw:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.landing.name}
+      name: raw
+      volume_type: MANAGED
+      comment: ENTSO-E prices and synthetic customer files, one folder per source

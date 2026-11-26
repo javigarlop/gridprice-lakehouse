@@ -1,0 +1,6 @@
+resources:
+  schemas:
+    landing:
+      catalog_name: ${var.catalog}
+      name: landing
+      comment: Raw files as delivered, before Bronze

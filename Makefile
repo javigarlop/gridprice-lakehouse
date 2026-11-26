@@ -1,7 +1,11 @@
 .DEFAULT_GOAL := help
 -include .env
 
-.PHONY: help install lint format test cov audit check fetch-prices test-entsoe
+# Databricks CLI profile for the Free Edition workspace (see databricks.yml).
+DATABRICKS_PROFILE ?= gridprice
+export DATABRICKS_PROFILE
+
+.PHONY: help install lint format test cov audit check fetch-prices test-entsoe catalogs validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -35,3 +39,16 @@ audit: ## Check dependencies for known vulnerabilities and the repo for secrets
 	gitleaks git --no-banner .
 
 check: lint cov audit ## Run every quality check
+
+catalogs: ## Create the dev and prod catalogs (once, before the first deploy)
+	infra/databricks/run-sql.sh infra/databricks/catalogs.sql
+
+validate: ## Validate the bundle for both targets
+	databricks bundle validate --strict -t dev -p $(DATABRICKS_PROFILE)
+	databricks bundle validate --strict -t prod -p $(DATABRICKS_PROFILE)
+
+deploy-dev: ## Deploy the bundle to the dev target
+	databricks bundle deploy -t dev -p $(DATABRICKS_PROFILE)
+
+deploy-prod: ## Deploy the bundle to the prod target
+	databricks bundle deploy -t prod -p $(DATABRICKS_PROFILE)
