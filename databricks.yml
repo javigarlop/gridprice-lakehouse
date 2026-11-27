@@ -33,6 +33,9 @@ targets:
     default: true
     presets:
       trigger_pause_status: PAUSED
+      # Pipelines run in development mode: a failed update stops and shows its
+      # error instead of being retried, which is what you want while iterating.
+      pipelines_development: true
     variables:
       catalog: gridprice_dev
 

@@ -1,0 +1,19 @@
+# The one Lakeflow pipeline for Bronze, Silver and Gold: Free Edition allows one
+# active pipeline per type. Datasets land in the bronze schema unless they name
+# another one.
+resources:
+  pipelines:
+    gridprice:
+      name: gridprice-${bundle.target}
+      catalog: ${var.catalog}
+      schema: ${resources.schemas.bronze.name}
+      serverless: true
+      # Triggered: each update processes the new files and stops. A continuous
+      # pipeline would keep serverless compute running all day.
+      continuous: false
+      channel: CURRENT
+      libraries:
+        - glob:
+            include: ../src/gridprice/pipelines/bronze/**
+      configuration:
+        gridprice.landing_path: /Volumes/${var.catalog}/landing/raw

@@ -1,0 +1,6 @@
+resources:
+  schemas:
+    bronze:
+      catalog_name: ${var.catalog}
+      name: bronze
+      comment: Landing files loaded into Delta as delivered, with source-file lineage
