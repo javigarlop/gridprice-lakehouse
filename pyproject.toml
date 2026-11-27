@@ -55,12 +55,19 @@ files = ["src"]
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["entsoe.*", "pandas.*"]
+module = ["entsoe.*", "pandas.*", "pyspark.*"]
 ignore_missing_imports = true
+
+# Pipeline definitions use pyspark's decorators, which are untyped until pyspark is installed.
+[[tool.mypy.overrides]]
+module = ["gridprice.pipelines.*"]
+disallow_untyped_decorators = false
 
 [tool.coverage.run]
 source = ["gridprice"]
 branch = true
+# Pipeline definitions only run inside a Spark pipeline; they are covered by integration tests.
+omit = ["src/gridprice/pipelines/bronze/*"]
 
 [tool.coverage.report]
 fail_under = 90
