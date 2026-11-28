@@ -1,0 +1,23 @@
+# Spike 5 (PLAN.md §5, Phase 1): start the Bronze pipeline when new price files
+# land in the Volume, instead of on a schedule.
+# The dev target pauses every trigger (presets.trigger_pause_status), so the
+# spike sets pause_status explicitly to test it there.
+resources:
+  jobs:
+    ingest:
+      name: gridprice-ingest-${bundle.target}
+      trigger:
+        pause_status: UNPAUSED
+        file_arrival:
+          # The fetch uploads each run to a new run=<UTC time>/ folder, so new
+          # files never overwrite old ones (an overwrite does not trigger a run).
+          url: /Volumes/${var.catalog}/landing/raw/prices/
+          # One upload writes several files (one per zone and day): wait until
+          # it has been quiet for a minute, so it starts one run, not several.
+          wait_after_last_change_seconds: 60
+          min_time_between_triggers_seconds: 60
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: bronze
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.gridprice.id}
