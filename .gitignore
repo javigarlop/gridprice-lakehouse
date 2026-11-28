@@ -44,3 +44,6 @@ orchestration/.dagster_home/
 .DS_Store
 .idea/
 .vscode/
+
+# databricks environments setup-local backup
+pyproject.toml.bak

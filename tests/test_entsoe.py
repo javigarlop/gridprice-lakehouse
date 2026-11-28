@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pandas as pd
+import pyarrow.parquet as pq
 import pytest
 
 from gridprice.ingestion import entsoe
@@ -101,6 +102,12 @@ def test_rerun_overwrites_the_same_file(tmp_path: Path) -> None:
     assert first[0] == tmp_path / "prices/ES/2026-11-23.parquet"
     assert len(pd.read_parquet(first[0])) == 96
     assert len(list(tmp_path.rglob("*.parquet"))) == 1
+
+
+def test_landing_file_has_the_fixed_schema(tmp_path: Path) -> None:
+    [path] = entsoe.run(FakeClient(), [date(2026, 11, 23)], ["ES"], tmp_path)
+
+    assert pq.read_schema(path).remove_metadata() == entsoe.LANDING_SCHEMA
 
 
 def test_run_writes_one_file_per_zone_and_day(tmp_path: Path) -> None:

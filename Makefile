@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices test-entsoe catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices test-entsoe test-databricks catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -30,6 +30,9 @@ cov: ## Run unit tests with a coverage report
 
 test-entsoe: ## Run the tests that call the live ENTSO-E API (needs ENTSOE_API_KEY in .env)
 	ENTSOE_API_KEY=$(ENTSOE_API_KEY) uv run pytest -m entsoe
+
+test-databricks: ## Run the tests that use Databricks Connect on serverless (profile $(DATABRICKS_PROFILE))
+	uv run pytest -m databricks
 
 fetch-prices: ## Fetch day-ahead prices into landing/ (DATE=YYYY-MM-DD, default tomorrow)
 	ENTSOE_API_KEY=$(ENTSOE_API_KEY) uv run python -m gridprice.ingestion.entsoe $(if $(DATE),--date $(DATE))

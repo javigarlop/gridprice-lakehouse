@@ -18,6 +18,7 @@ from typing import Protocol
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import pyarrow as pa
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +26,20 @@ ZONES = ("ES", "NL", "DE_LU")
 # SDAC delivery days run from midnight to midnight CET/CEST for all three zones.
 MARKET_TZ = "Europe/Brussels"
 VALID_MTU_MINUTES = frozenset({15, 60})
+
+# The landing file format, fixed here so it doesn't change with the installed pandas version
+# (pandas 2 writes nanosecond timestamps, pandas 3 microseconds). Bronze infers its schema from
+# these files, so a change here is a schema change downstream.
+LANDING_SCHEMA = pa.schema(
+    [
+        pa.field("bidding_zone", pa.string()),
+        pa.field("delivery_date", pa.date32()),
+        pa.field("mtu_start_utc", pa.timestamp("us", tz="UTC")),
+        pa.field("mtu_minutes", pa.int64()),
+        pa.field("price_eur_mwh", pa.float64()),
+        pa.field("fetched_at_utc", pa.timestamp("us", tz="UTC")),
+    ]
+)
 
 
 class PriceClient(Protocol):
@@ -81,7 +96,7 @@ def write_landing(frame: pd.DataFrame, root: Path) -> Path:
     day = frame["delivery_date"].iat[0]
     path = landing_path(root, zone, day)
     path.parent.mkdir(parents=True, exist_ok=True)
-    frame.to_parquet(path, index=False)
+    frame.to_parquet(path, index=False, schema=LANDING_SCHEMA)
     return path
 
 
