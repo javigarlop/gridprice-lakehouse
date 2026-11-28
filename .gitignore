@@ -47,3 +47,6 @@ orchestration/.dagster_home/
 
 # databricks environments setup-local backup
 pyproject.toml.bak
+
+# Open-source twin: table files written by Spark
+.twin/
