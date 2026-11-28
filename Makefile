@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices test-entsoe test-databricks catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices test-entsoe test-databricks twin-up twin-smoke twin-down catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -42,6 +42,18 @@ audit: ## Check dependencies for known vulnerabilities and the repo for secrets
 	gitleaks git --no-banner .
 
 check: lint cov audit ## Run every quality check
+
+TWIN := docker compose -f infra/compose/compose.yml
+
+twin-up: ## Start the open-source twin's Unity Catalog OSS (http://localhost:8090)
+	mkdir -p .twin/warehouse
+	$(TWIN) up -d --wait uc
+
+twin-smoke: twin-up ## Spark writes and reads a Delta table registered in Unity Catalog OSS
+	$(TWIN) run --rm --service-ports spark smoke.py
+
+twin-down: ## Stop the twin (the catalog and table files are kept)
+	$(TWIN) --profile jobs down
 
 catalogs: ## Create the dev and prod catalogs (once, before the first deploy)
 	infra/databricks/run-sql.sh infra/databricks/catalogs.sql
