@@ -42,6 +42,23 @@ LANDING_SCHEMA = pa.schema(
 )
 
 
+class NoPricesError(ValueError):
+    """ENTSO-E has no prices for a zone and delivery day, at least not yet.
+
+    It happens: on 2026-11-29, NL and DE_LU had nothing for 2026-11-21 while ES did.
+    """
+
+
+class MissingPricesError(Exception):
+    """Raised by run() after it wrote every other zone and day."""
+
+    def __init__(self, missing: list[tuple[str, date]], written: list[Path]) -> None:
+        self.missing = missing
+        self.written = written
+        days = ", ".join(f"{zone} {day}" for zone, day in missing)
+        super().__init__(f"no prices for {days}")
+
+
 class PriceClient(Protocol):
     def query_day_ahead_prices(
         self, country_code: str, start: pd.Timestamp, end: pd.Timestamp
@@ -60,7 +77,7 @@ def to_frame(prices: pd.Series, zone: str, day: date, fetched_at: datetime) -> p
     prices = prices.sort_index()
     prices = prices[(prices.index >= start) & (prices.index < end)]
     if prices.empty:
-        raise ValueError(f"no prices for {zone} on {day}")
+        raise NoPricesError(f"no prices for {zone} on {day}")
 
     starts = prices.index.tz_convert("UTC")
     # Each MTU ends where the next one starts; the last one ends at midnight.
@@ -120,13 +137,28 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def run(client: PriceClient, days: Sequence[date], zones: Sequence[str], out: Path) -> list[Path]:
+    """Fetch and write every zone and day; return the files written.
+
+    A zone-day ENTSO-E has no prices for is skipped, and the rest still get written. If any were
+    skipped, MissingPricesError is raised at the end. Any other problem with a day, such as a
+    gap inside it, stops the run: that may mean the data is being read wrong.
+    """
     fetched_at = datetime.now(UTC)
-    paths = []
+    paths: list[Path] = []
+    missing: list[tuple[str, date]] = []
     for day in days:
         for zone in zones:
-            path = write_landing(fetch_day(client, zone, day, fetched_at), out)
+            try:
+                frame = fetch_day(client, zone, day, fetched_at)
+            except NoPricesError as error:
+                log.warning("skipped: %s", error)
+                missing.append((zone, day))
+                continue
+            path = write_landing(frame, out)
             log.info("wrote %s", path)
             paths.append(path)
+    if missing:
+        raise MissingPricesError(missing, paths)
     return paths
 
 
@@ -139,7 +171,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     from entsoe.entsoe import EntsoePandasClient  # noqa: PLC0415 - keeps tests free of the HTTP client
 
     client = EntsoePandasClient(api_key=os.environ["ENTSOE_API_KEY"], timeout=60, retry_delay=10)
-    run(client, days, args.zones, args.out)
+    try:
+        run(client, days, args.zones, args.out)
+    except MissingPricesError as error:
+        # Exit 1 so the workflow run shows as failed; it still uploads the files written.
+        log.error("%s (wrote %d files)", error, len(error.written))
+        return 1
     return 0
 
 

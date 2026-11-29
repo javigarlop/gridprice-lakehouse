@@ -93,6 +93,50 @@ def test_day_without_prices_in_its_window_is_rejected() -> None:
         entsoe.to_frame(outside, "ES", day, FETCHED_AT)
 
 
+class GapClient(FakeClient):
+    """Like ENTSO-E on 2026-11-29: nothing for NL on 2026-11-21, only the next midnight."""
+
+    def query_day_ahead_prices(
+        self, country_code: str, start: pd.Timestamp, end: pd.Timestamp
+    ) -> pd.Series:
+        if country_code == "NL" and start.date() == date(2026, 11, 21):
+            return pd.Series([1.0], index=pd.DatetimeIndex([end]))
+        return super().query_day_ahead_prices(country_code, start, end)
+
+
+def test_a_missing_zone_day_is_skipped_and_reported(tmp_path: Path) -> None:
+    days = [date(2026, 11, 21), date(2026, 11, 22)]
+
+    with pytest.raises(entsoe.MissingPricesError) as raised:
+        entsoe.run(GapClient(), days, ["ES", "NL"], tmp_path)
+
+    assert raised.value.missing == [("NL", date(2026, 11, 21))]
+    assert "NL 2026-11-21" in str(raised.value)
+    written = sorted(p.relative_to(tmp_path).as_posix() for p in raised.value.written)
+    assert written == [
+        "prices/ES/2026-11-21.parquet",
+        "prices/ES/2026-11-22.parquet",
+        "prices/NL/2026-11-22.parquet",
+    ]
+    assert len(list(tmp_path.rglob("*.parquet"))) == 3
+
+
+def test_main_fails_after_writing_the_other_days(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ENTSOE_API_KEY", "test-token")
+    monkeypatch.setattr("entsoe.entsoe.EntsoePandasClient", lambda **_: GapClient())
+    args = ["--date", "2026-11-21", "--zones", "ES", "NL", "--out", str(tmp_path)]
+
+    assert entsoe.main(args) == 1
+    assert (tmp_path / "prices/ES/2026-11-21.parquet").exists()
+
+
+def test_a_gap_inside_a_day_still_stops_the_run(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="gap"):
+        entsoe.run(FakeClient(drop=10), [date(2026, 11, 23)], ["ES"], tmp_path)
+
+
 def test_rerun_overwrites_the_same_file(tmp_path: Path) -> None:
     days = [date(2026, 11, 23)]
     first = entsoe.run(FakeClient(), days, ["ES"], tmp_path)

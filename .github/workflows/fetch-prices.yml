@@ -38,11 +38,16 @@ jobs:
           DATE: ${{ inputs.date }}
           DAYS: ${{ inputs.days || '1' }}
         run: uv run python -m gridprice.ingestion.entsoe ${DATE:+--date "$DATE"} --days "$DAYS"
+      # The steps below also run when the fetch failed, as long as it wrote files: if ENTSO-E had
+      # no prices for some zone-day, the fetch exits 1 after writing the others. Those still get
+      # uploaded, and the run still shows as failed.
       # Same CLI version as local development.
       - uses: databricks/setup-cli@12452ad4003a2dd61d5a7cee30bc068f750a2e00 # v1.27.0
+        if: ${{ !cancelled() && hashFiles('landing/prices/**/*.parquet') != '' }}
       # Signs in as the gridprice-ci service principal (make ci-identity, make rotate-ci-secret),
       # which may only write to the prod landing Volume.
       - name: Upload to the prod landing Volume
+        if: ${{ !cancelled() && hashFiles('landing/prices/**/*.parquet') != '' }}
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
