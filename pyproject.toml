@@ -9,6 +9,8 @@ requires-python = ">=3.12,<3.13"
 # Dependencies are pinned in Phase 1, after the version spikes.
 dependencies = [
     "entsoe-py>=1.0.0",
+    "faker>=40.63.0",
+    "pandera[pandas]>=0.36.0",
     "pyarrow>=23.0.1,<25",
 ]
 
