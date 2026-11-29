@@ -1,0 +1,14 @@
+# Spike 2 (PLAN.md Phase 1): AUTO CDC with open-source Spark Declarative Pipelines on UC OSS.
+# Run with `make spike-auto-cdc`; tables go to gridprice_twin.spike_auto_cdc.
+name: spike_auto_cdc
+catalog: gridprice_twin
+database: spike_auto_cdc
+# Streaming checkpoints and AUTO CDC state; kept between runs, so each run is incremental.
+storage: file:///twin/warehouse/_pipelines/spike_auto_cdc
+configuration:
+  # Tables are Delta, as on Databricks. Spark's own default is parquet, and UC OSS refuses
+  # non-Delta managed tables. Set here, so pipeline code doesn't need format="delta".
+  spark.sql.sources.default: delta
+libraries:
+  - glob:
+      include: transformations/**

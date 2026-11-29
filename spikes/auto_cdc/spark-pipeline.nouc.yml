@@ -1,0 +1,12 @@
+# Spike 2 control: the same transformations as spark-pipeline.yml, on plain Delta without UC
+# (Spark config in nouc/). Run with `make spike-auto-cdc-nouc`.
+name: spike_auto_cdc_nouc
+catalog: spark_catalog
+database: default
+# Inside the one-off container, so every run starts empty.
+storage: file:///tmp/nouc-storage
+configuration:
+  spark.sql.sources.default: delta
+libraries:
+  - glob:
+      include: transformations/**

@@ -68,6 +68,29 @@ twin-logs: ## Follow the twin's logs (SERVICE=dagster-code for one service)
 twin-down: ## Stop the twin (catalog, table files and Dagster history are kept)
 	$(TWIN) --profile jobs down
 
+# Spike 2 runs in a one-off dagster-code container: its image has spark-pipelines' Python
+# dependencies. Working dir /tmp, because Spark writes scratch files to the working directory.
+SPIKE_RUN := $(TWIN) run --rm -w /tmp \
+	-v $(CURDIR)/spikes/auto_cdc:/opt/spike:ro -v $(CURDIR)/.twin/landing:/twin/landing
+SPIKE_CDC := $(SPIKE_RUN) dagster-code
+
+spike-auto-cdc: twin-up ## Spike 2: AUTO CDC (SCD1) with spark-pipelines on UC OSS, three CDC batches
+	mkdir -p .twin/landing
+	$(SPIKE_CDC) python /opt/spike/check.py reset
+	$(SPIKE_CDC) python /opt/spike/check.py scd2
+	for b in 1 2 3; do \
+		echo "=== batch $$b ===" && mkdir -p .twin/landing/spike_auto_cdc && \
+		cp spikes/auto_cdc/events/batch$$b.json .twin/landing/spike_auto_cdc/ && \
+		$(SPIKE_CDC) /opt/spark/bin/spark-pipelines run --spec /opt/spike/spark-pipeline.yml && \
+		$(SPIKE_CDC) python /opt/spike/check.py expect $$b || exit 1; \
+	done
+
+spike-auto-cdc-nouc: twin-up ## Spike 2 control: batch 1 on plain Delta, no Unity Catalog
+	rm -rf .twin/landing/spike_auto_cdc && mkdir -p .twin/landing/spike_auto_cdc
+	cp spikes/auto_cdc/events/batch1.json .twin/landing/spike_auto_cdc/
+	$(SPIKE_RUN) -e SPARK_CONF_DIR=/opt/spike/nouc dagster-code \
+		/opt/spark/bin/spark-pipelines run --spec /opt/spike/spark-pipeline.nouc.yml
+
 catalogs: ## Create the dev and prod catalogs (once, before the first deploy)
 	infra/databricks/run-sql.sh infra/databricks/catalogs.sql
 
