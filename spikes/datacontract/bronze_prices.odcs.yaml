@@ -1,0 +1,84 @@
+# Spike 4 (PLAN.md Phase 1): one ODCS contract, tested by `datacontract test` on the twin and on
+# Databricks (make spike-datacontract). Types are logical only (no physicalType), because each
+# platform names the same type differently: logical types are checked by category.
+apiVersion: v3.1.0
+kind: DataContract
+id: gridprice-bronze-prices
+name: Bronze day-ahead prices
+version: 0.1.0
+status: draft
+description:
+  purpose: >-
+    ENTSO-E day-ahead prices per bidding zone and MTU, one row per landed file row.
+    Bronze keeps every delivery; Silver keeps the latest one per MTU.
+
+servers:
+  # Twin, read by path through DuckDB's Delta reader.
+  - server: twin_external
+    type: local
+    format: delta
+    path: .twin/warehouse/gridprice_twin/spike_datacontract/prices_external
+  - server: twin_managed
+    type: local
+    format: delta
+    # A link to the managed table's folder, made by load_twin.py (the folder name is a UUID).
+    path: .twin/warehouse/_spike_datacontract/prices_managed
+  # Twin, read through Unity Catalog OSS by the twin's own Spark session (spark_test.py).
+  - server: twin_spark
+    type: databricks
+    catalog: gridprice_twin
+    schema: bronze
+  # Databricks, through a SQL warehouse. The host comes from
+  # DATACONTRACT_DATABRICKS_SERVER_HOSTNAME, so it isn't committed.
+  - server: dev
+    type: databricks
+    catalog: gridprice_dev
+    schema: bronze
+
+schema:
+  - name: prices
+    physicalName: prices
+    logicalType: object
+    description: One row per landed file row.
+    properties:
+      - name: bidding_zone
+        logicalType: string
+        required: true
+      - name: delivery_date
+        logicalType: date
+        required: true
+      - name: mtu_start_utc
+        logicalType: timestamp
+        required: true
+      - name: mtu_minutes
+        logicalType: integer
+        required: true
+        logicalTypeOptions:
+          minimum: 15
+          maximum: 60
+      - name: price_eur_mwh
+        description: Can be negative.
+        logicalType: number
+        required: true
+      - name: fetched_at_utc
+        logicalType: timestamp
+        required: true
+      - name: _source_file
+        logicalType: string
+        required: true
+      - name: _ingested_at
+        logicalType: timestamp
+        required: true
+    quality:
+      - type: sql
+        description: Bronze is not empty.
+        query: SELECT COUNT(*) FROM prices
+        mustBeGreaterThan: 0
+      - type: sql
+        description: One row per zone and MTU within each landed file.
+        query: >-
+          SELECT COUNT(*) FROM (
+            SELECT bidding_zone, mtu_start_utc, _source_file FROM prices
+            GROUP BY bidding_zone, mtu_start_utc, _source_file HAVING COUNT(*) > 1
+          ) AS duplicates
+        mustBe: 0

@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -104,6 +104,28 @@ spike-view-grants: twin-up ## Spike 3: can a UC OSS user read a view without SEL
 	$(GRANTS_RUN) -e ANALYST_TOKEN="$$analyst" dagster-code python /opt/spike/probe.py analyst && \
 	$(GRANTS_RUN) -e ADMIN_TOKEN="$$admin" -e ANALYST_TOKEN="$$analyst" dagster-code \
 		python /opt/spike/probe.py control
+
+# Spike 4: datacontract-cli runs through uvx, in its own environment, so it can't clash with
+# databricks-connect in .venv.
+DATACONTRACT := uvx --python 3.12 --from 'datacontract-cli[duckdb,databricks]==1.2.11' datacontract
+CONTRACT := spikes/datacontract/bronze_prices.odcs.yaml
+DC_RUN := $(TWIN) run --rm -w /tmp -v $(CURDIR)/spikes/datacontract:/opt/spike:ro
+
+spike-datacontract: twin-up ## Spike 4: one ODCS contract on the twin (needs landing/prices from fetch-prices)
+	$(DC_RUN) -v $(CURDIR)/landing:/opt/landing:ro dagster-code python /opt/spike/load_twin.py
+	@echo "=== 1. external Delta table, by path (DuckDB)"
+	$(DATACONTRACT) test --server twin_external $(CONTRACT)
+	@echo "=== 2. managed Delta table, by path (DuckDB): fails, the table is catalog-managed"
+	-$(DATACONTRACT) test --server twin_managed $(CONTRACT)
+	@echo "=== 3. managed Delta table, through Unity Catalog (the twin's Spark session)"
+	$(DC_RUN) dagster-code sh -c "uv pip install -q --python /opt/dagster/venv/bin/python \
+		'datacontract-cli[dataframe]==1.2.11' && python /opt/spike/spark_test.py"
+
+spike-datacontract-dev: ## Spike 4 on Databricks: HOST=<workspace host> WAREHOUSE_ID=<SQL warehouse id>
+	DATACONTRACT_DATABRICKS_PROFILE=$(DATABRICKS_PROFILE) \
+	DATACONTRACT_DATABRICKS_SERVER_HOSTNAME=$(HOST) \
+	DATACONTRACT_DATABRICKS_HTTP_PATH=/sql/1.0/warehouses/$(WAREHOUSE_ID) \
+	$(DATACONTRACT) test --server dev $(CONTRACT)
 
 catalogs: ## Create the dev and prod catalogs (once, before the first deploy)
 	infra/databricks/run-sql.sh infra/databricks/catalogs.sql
