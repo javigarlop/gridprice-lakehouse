@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices generate test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices generate upload-synthetic-dev test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -39,6 +39,15 @@ fetch-prices: ## Fetch day-ahead prices into landing/ (DATE=YYYY-MM-DD, default 
 
 generate: ## Generate synthetic tariffs, customers, meters and readings into landing/ (DATE=, DAYS=)
 	uv run python -m gridprice.ingestion.synthetic $(if $(DATE),--date $(DATE)) $(if $(DAYS),--days $(DAYS))
+
+# Prod gets the same files from GitHub Actions (.github/workflows/generate-synthetic.yml).
+SYNTHETIC_DATASETS := tariffs customers meters readings
+upload-synthetic-dev: generate ## Generate (DATE=, DAYS=) and upload everything in landing/ to the dev Volume
+	for dataset in $(SYNTHETIC_DATASETS); do \
+		target=dbfs:/Volumes/gridprice_dev/landing/raw/$$dataset; \
+		databricks fs mkdirs $$target -p $(DATABRICKS_PROFILE) && \
+		databricks fs cp -r --overwrite landing/$$dataset $$target -p $(DATABRICKS_PROFILE) || exit 1; \
+	done
 
 audit: ## Check dependencies for known vulnerabilities and the repo for secrets
 	uv export --format requirements-txt --no-emit-project --no-dev -q | uvx pip-audit -r /dev/stdin --disable-pip --require-hashes
