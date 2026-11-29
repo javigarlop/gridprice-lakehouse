@@ -5,10 +5,10 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices test-entsoe test-databricks twin-up twin-smoke twin-down catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-sql twin-logs twin-down catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
-	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
 
 install: ## Install dependencies with uv
 	uv sync
@@ -45,14 +45,27 @@ check: lint cov audit ## Run every quality check
 
 TWIN := docker compose -f infra/compose/compose.yml
 
-twin-up: ## Start the open-source twin's Unity Catalog OSS (http://localhost:8090)
+twin-up: ## Start the twin: Unity Catalog OSS (:8090), Postgres, Dagster UI (http://localhost:3000)
 	mkdir -p .twin/warehouse
-	$(TWIN) up -d --wait uc
+	$(TWIN) up -d --build --wait
 
 twin-smoke: twin-up ## Spark writes and reads a Delta table registered in Unity Catalog OSS
 	$(TWIN) run --rm --service-ports spark smoke.py
 
-twin-down: ## Stop the twin (the catalog and table files are kept)
+twin-heartbeat: twin-up ## Dagster materializes the twin_heartbeat asset (Spark -> Delta -> UC OSS)
+	$(TWIN) exec dagster-code dagster asset materialize -m gridprice_orchestration --select twin_heartbeat
+
+# spark-sql runs from /tmp with the in-memory catalog: otherwise it creates a Hive (Derby)
+# metastore in its read-only working directory. Unity Catalog is the real catalog anyway.
+twin-sql: twin-up ## Spark SQL on the twin: Q="SELECT ..." runs a query, no Q opens a shell
+	$(TWIN) run --rm -w /tmp --entrypoint /opt/spark/bin/spark-sql spark \
+		--properties-file /opt/twin/spark-defaults.conf \
+		--conf spark.sql.catalogImplementation=in-memory $(if $(Q),-e "$(Q)")
+
+twin-logs: ## Follow the twin's logs (SERVICE=dagster-code for one service)
+	$(TWIN) logs -f $(SERVICE)
+
+twin-down: ## Stop the twin (catalog, table files and Dagster history are kept)
 	$(TWIN) --profile jobs down
 
 catalogs: ## Create the dev and prod catalogs (once, before the first deploy)

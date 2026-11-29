@@ -1,44 +1,22 @@
 """Twin smoke test: Spark writes a Delta table registered in Unity Catalog OSS and reads it back.
 
-Runs inside the spark container (make twin-smoke). Creates the catalog and schema through the
-Unity Catalog REST API if they don't exist; Spark can't create catalogs.
+Runs inside the spark container (make twin-smoke). Creates the catalog and schema first
+(twin_uc.py), because Spark can't create catalogs.
 """
 
-import json
-import os
 import shutil
 import sys
-import urllib.error
-import urllib.request
 
 from pyspark.sql import SparkSession
+from twin_uc import CATALOG, ensure_schema
 
-UC = os.environ["UC_URI"] + "/api/2.1/unity-catalog"
-CATALOG, SCHEMA, TABLE = "gridprice_twin", "smoke", "delta_roundtrip"
+SCHEMA, TABLE = "smoke", "delta_roundtrip"
 TABLE_DIR = f"/twin/warehouse/{CATALOG}/{SCHEMA}/{TABLE}"
 LOCATION = f"file://{TABLE_DIR}"
 # CREATE TABLE and INSERT: two Delta commits.
 EXPECTED_VERSIONS = 2
 
-
-def ensure(path: str, body: dict[str, str]) -> None:
-    request = urllib.request.Request(  # noqa: S310 - fixed local URL
-        f"{UC}/{path}",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        urllib.request.urlopen(request, timeout=10).close()  # noqa: S310 - fixed local URL
-        print(f"created {path[:-1]} {body['name']}")
-    except urllib.error.HTTPError as error:
-        if "ALREADY_EXISTS" not in error.read().decode():
-            raise
-        print(f"{path[:-1]} {body['name']} already exists")
-
-
-ensure("catalogs", {"name": CATALOG, "comment": "Open-source twin of gridprice_<env>"})
-ensure("schemas", {"name": SCHEMA, "catalog_name": CATALOG, "comment": "Twin smoke tests"})
+ensure_schema(SCHEMA, "Twin smoke tests")
 
 spark = SparkSession.builder.appName("twin-smoke").getOrCreate()
 name = f"{CATALOG}.{SCHEMA}.{TABLE}"

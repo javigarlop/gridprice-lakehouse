@@ -1,9 +1,19 @@
 # The open-source twin of the Databricks lakehouse (PLAN.md §3): Unity Catalog OSS,
-# Spark, Delta Lake. Sized for an 8 GB laptop: Spark only runs for a job and exits.
-#   make twin-up      start Unity Catalog OSS (http://localhost:8090)
-#   make twin-smoke   Spark writes and reads a Delta table registered in Unity Catalog
-#   make twin-down    stop everything (the catalog and tables are kept)
+# Spark, Delta Lake, Dagster and Postgres. Sized for Docker's 4 GB on an 8 GB laptop.
+#   make twin-up         start UC OSS (http://localhost:8090) and Dagster (http://localhost:3000)
+#   make twin-smoke      Spark writes and reads a Delta table registered in Unity Catalog
+#   make twin-heartbeat  Dagster materializes a Spark asset in the dagster-code container
+#   make twin-down       stop everything (catalog, tables and Dagster history are kept)
 name: gridprice-twin
+
+# Shared by the three Dagster services: one image, one instance config, one Postgres database.
+x-dagster: &dagster
+  build: ./dagster
+  image: gridprice-twin/dagster:1.13.31
+  environment: &dagster-env
+    DAGSTER_PG_PASSWORD: ${TWIN_DAGSTER_PG_PASSWORD:-twin-local}
+x-dagster-yaml: &dagster-yaml ./dagster/dagster.yaml:/opt/dagster/home/dagster.yaml:ro
+x-dagster-storage: &dagster-storage dagster-storage:/opt/dagster/home/storage
 
 services:
   uc:
@@ -44,6 +54,85 @@ services:
     entrypoint: ["/opt/spark/bin/spark-submit", "--properties-file", "/opt/twin/spark-defaults.conf"]
     command: ["smoke.py"]
 
+  # Postgres for the tools' own state, one database per tool: Dagster now, Marquez in Phase 4.
+  # Not published on the laptop; only the containers reach it, so the passwords are local-only.
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_PASSWORD: ${TWIN_POSTGRES_PASSWORD:-twin-local}
+      DAGSTER_PG_PASSWORD: ${TWIN_DAGSTER_PG_PASSWORD:-twin-local}
+    volumes:
+      # Postgres 18 images keep PGDATA under /var/lib/postgresql/18/, so mount the parent.
+      - pg-data:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dagster -d dagster"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # Dagster's code server. Runs execute here, each in its own subprocess with an in-process
+  # SparkSession, so this container gets the memory. Spark UI of a running run: localhost:4041.
+  dagster-code:
+    <<: *dagster
+    user: "0" # root, like the spark service, for the shared package cache
+    depends_on:
+      uc:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - *dagster-yaml
+      - *dagster-storage
+      - ../../orchestration:/opt/gridprice/orchestration:ro
+      - ./spark:/opt/twin:ro
+      - ./spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ../../.twin/warehouse:/twin/warehouse
+      - ivy-cache:/root/.ivy2.5.2
+    environment:
+      <<: *dagster-env
+      UC_URI: http://uc:8080
+      PYTHONPATH: /opt/gridprice/orchestration:/opt/twin
+    ports:
+      - "127.0.0.1:4041:4040"
+    mem_limit: 1536m
+    command: ["dagster", "code-server", "start", "-h", "0.0.0.0", "-p", "4000", "-m", "gridprice_orchestration"]
+    healthcheck:
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4000"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  dagster-webserver:
+    <<: *dagster
+    depends_on: &needs-code
+      dagster-code:
+        condition: service_healthy
+    volumes: &ui-volumes
+      - *dagster-yaml
+      - *dagster-storage
+      - ./dagster/workspace.yaml:/opt/dagster/home/workspace.yaml:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 512m
+    command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-w", "workspace.yaml"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info')"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # Schedules, sensors and the run queue.
+  dagster-daemon:
+    <<: *dagster
+    depends_on: *needs-code
+    volumes: *ui-volumes
+    mem_limit: 512m
+    command: ["dagster-daemon", "run", "-w", "workspace.yaml"]
+
 volumes:
   uc-db:
   ivy-cache:
+  pg-data:
+  dagster-storage:
