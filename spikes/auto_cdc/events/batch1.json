@@ -1,0 +1,4 @@
+{"tariff_id": "T1", "price_eur_kwh": 0.20, "op": "UPSERT", "seq": 1}
+{"tariff_id": "T2", "price_eur_kwh": 0.25, "op": "UPSERT", "seq": 1}
+{"tariff_id": "T3", "price_eur_kwh": 0.30, "op": "UPSERT", "seq": 1}
+{"tariff_id": "T1", "price_eur_kwh": 0.22, "op": "UPSERT", "seq": 2}

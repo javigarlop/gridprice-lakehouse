@@ -3,3 +3,11 @@
 dagster==1.13.31
 dagster-webserver==1.13.31
 dagster-postgres==0.29.31
+
+# Spark Connect client, needed by spark-pipelines (pyspark/sql/connect/utils.py lists them).
+# pandas 2.x: pandas 3 support in pyspark 4.2 is unconfirmed. pyarrow < 25, as in pyproject.toml.
+pandas==2.3.3
+pyarrow==24.0.0
+grpcio-status==1.85.4
+googleapis-common-protos==1.76.0
+zstandard==0.25.0
