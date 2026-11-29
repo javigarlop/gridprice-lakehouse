@@ -1,0 +1,6 @@
+# The webserver and the daemon load code from the code server over gRPC; they never import it.
+load_from:
+  - grpc_server:
+      host: dagster-code
+      port: 4000
+      location_name: gridprice

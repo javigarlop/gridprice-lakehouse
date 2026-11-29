@@ -1,0 +1,5 @@
+# Dagster for the twin's image (Dockerfile). Kept out of pyproject.toml so .venv stays free of
+# Dagster's dependency tree; bump all three together.
+dagster==1.13.31
+dagster-webserver==1.13.31
+dagster-postgres==0.29.31

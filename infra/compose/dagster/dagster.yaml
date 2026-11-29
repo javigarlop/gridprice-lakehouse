@@ -1,0 +1,20 @@
+# Dagster instance config, shared by the webserver, the daemon and the code server.
+# Runs, event logs and schedule state live in Postgres; compute logs (stdout/stderr) live in
+# the dagster-storage volume, which all three mount.
+storage:
+  postgres:
+    postgres_db:
+      hostname: postgres
+      port: 5432
+      db_name: dagster
+      username: dagster
+      password:
+        env: DAGSTER_PG_PASSWORD
+
+# One run at a time: each run starts its own Spark driver, and Docker has about 4 GB.
+concurrency:
+  runs:
+    max_concurrent_runs: 1
+
+telemetry:
+  enabled: false
