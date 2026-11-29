@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-sql twin-logs twin-down catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -90,6 +90,20 @@ spike-auto-cdc-nouc: twin-up ## Spike 2 control: batch 1 on plain Delta, no Unit
 	cp spikes/auto_cdc/events/batch1.json .twin/landing/spike_auto_cdc/
 	$(SPIKE_RUN) -e SPARK_CONF_DIR=/opt/spike/nouc dagster-code \
 		/opt/spark/bin/spark-pipelines run --spec /opt/spike/spark-pipeline.nouc.yml
+
+# Spike 3 adds a second UC server with authorization on (uc-auth), so the main twin stays open.
+SPIKE_GRANTS := $(TWIN) -f spikes/view_grants/compose.yml
+GRANTS_RUN := $(SPIKE_GRANTS) run --rm -w /tmp -v $(CURDIR)/spikes/view_grants:/opt/spike:ro
+MINT := java -cp "$$(cat server/target/classpath)" /opt/spike/Mint.java
+
+spike-view-grants: twin-up ## Spike 3: can a UC OSS user read a view without SELECT on its base table?
+	$(SPIKE_GRANTS) --profile spike up -d --wait --force-recreate uc-auth
+	admin=$$($(SPIKE_GRANTS) exec -T uc-auth cat etc/conf/token.txt) && \
+	analyst=$$($(SPIKE_GRANTS) exec -T uc-auth sh -c '$(MINT) analyst@gridprice.test') && \
+	$(GRANTS_RUN) -e ADMIN_TOKEN="$$admin" dagster-code python /opt/spike/probe.py setup && \
+	$(GRANTS_RUN) -e ANALYST_TOKEN="$$analyst" dagster-code python /opt/spike/probe.py analyst && \
+	$(GRANTS_RUN) -e ADMIN_TOKEN="$$admin" -e ANALYST_TOKEN="$$analyst" dagster-code \
+		python /opt/spike/probe.py control
 
 catalogs: ## Create the dev and prod catalogs (once, before the first deploy)
 	infra/databricks/run-sql.sh infra/databricks/catalogs.sql
