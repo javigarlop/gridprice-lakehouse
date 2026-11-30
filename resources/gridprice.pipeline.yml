@@ -12,8 +12,11 @@ resources:
       # pipeline would keep serverless compute running all day.
       continuous: false
       channel: CURRENT
+      # Added to sys.path, so pipeline files can import the gridprice package (platform/).
+      root_path: ../src
       libraries:
         - glob:
             include: ../src/gridprice/pipelines/bronze/**
       configuration:
+        gridprice.platform: databricks
         gridprice.landing_path: /Volumes/${var.catalog}/landing/raw
