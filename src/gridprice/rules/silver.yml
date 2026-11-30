@@ -1,0 +1,32 @@
+# Data quality rules for Silver (PLAN.md Phase 2): one file, used by both targets.
+#
+# Each rule is a Spark SQL condition that a GOOD row satisfies. Silver adds a _rejections column
+# listing the names of the rules a row breaks: rows with none go to the Silver table, the others
+# to <dataset>_quarantine with their reasons. On Databricks the same rules are also Lakeflow
+# expectations, so the pipeline UI shows pass/fail counts per rule.
+#
+# Conditions must never be NULL (a NULL would pass on one target and fail on the other): guard
+# nullable columns explicitly, as below.
+#
+# Columns starting with _ are added by Silver before the rules run (see gridprice.silver).
+
+readings:
+  - name: meter_known
+    description: The meter appears in a meters snapshot.
+    condition: _meter_mean_kwh IS NOT NULL
+
+  - name: consumption_present
+    description: The reading has a consumption value.
+    condition: consumption_kwh IS NOT NULL
+
+  - name: consumption_not_negative
+    description: Household meters only measure consumption, so a value below zero is a fault.
+    condition: consumption_kwh IS NULL OR consumption_kwh >= 0
+
+  - name: consumption_not_spike
+    # Measured on Bronze (2026-11-30): normal readings reach 7.3x the meter's mean 15-minute
+    # consumption, injected spikes start at 23.8x.
+    description: At most 15 times the meter's mean 15-minute consumption.
+    condition: >-
+      consumption_kwh IS NULL OR _meter_mean_kwh IS NULL
+      OR consumption_kwh <= 15 * _meter_mean_kwh

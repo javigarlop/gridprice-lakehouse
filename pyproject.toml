@@ -12,6 +12,7 @@ dependencies = [
     "faker>=40.63.0",
     "pandera[pandas]>=0.36.0",
     "pyarrow>=23.0.1,<25",
+    "pyyaml>=6.0.2",
 ]
 
 [build-system]
@@ -58,7 +59,7 @@ files = ["src"]
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["entsoe.*", "pandas.*", "pyspark.*"]
+module = ["entsoe.*", "pandas.*", "pyspark.*", "yaml.*"]
 ignore_missing_imports = true
 
 # Pipeline definitions use pyspark's decorators, which are untyped until pyspark is installed.
@@ -70,20 +71,26 @@ disallow_untyped_decorators = false
 source = ["gridprice"]
 branch = true
 # Pipeline definitions only run inside a Spark pipeline; they are covered by integration tests.
-omit = ["src/gridprice/pipelines/bronze/*"]
+# Spark transformations are covered by make test-spark, which runs in the twin's image.
+omit = [
+    "src/gridprice/pipelines/*",
+    "src/gridprice/rules/spark.py",
+    "src/gridprice/silver/*",
+]
 
 [tool.coverage.report]
-fail_under = 90
+fail_under = 95
 show_missing = true
 skip_empty = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not integration and not databricks and not entsoe'"
+addopts = "-ra --strict-markers -m 'not integration and not databricks and not entsoe and not spark'"
 markers = [
     "entsoe: calls the live ENTSO-E API (needs ENTSOE_API_KEY; make test-entsoe)",
     "integration: needs the open-source twin running (make twin-up)",
     "databricks: runs against the Databricks workspace (profile gridprice)",
+    "spark: needs a local SparkSession; runs in the twin's dagster-code image (make test-spark)",
 ]
 
 [tool.databricks.environment]

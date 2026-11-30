@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices generate upload-synthetic-dev test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-bronze twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -30,6 +30,13 @@ cov: ## Run unit tests with a coverage report
 
 test-entsoe: ## Run the tests that call the live ENTSO-E API (needs ENTSOE_API_KEY in .env)
 	ENTSOE_API_KEY=$(ENTSOE_API_KEY) uv run pytest -m entsoe
+
+# The twin's image has real Spark; .venv's pyspark is Databricks Connect. Read-only mounts, so
+# pytest's cache is off.
+test-spark: twin-up ## Run the Spark unit tests (chispa) in the twin's dagster-code image
+	$(TWIN) run --rm --no-deps -w /opt/gridprice \
+		-v $(CURDIR)/tests:/opt/gridprice/tests:ro -v $(CURDIR)/pyproject.toml:/opt/gridprice/pyproject.toml:ro \
+		dagster-code python -m pytest -m spark -p no:cacheprovider tests/spark
 
 test-databricks: ## Run the tests that use Databricks Connect on serverless (profile $(DATABRICKS_PROFILE))
 	uv run pytest -m databricks
@@ -91,8 +98,8 @@ twin-deliver: ## Copy landing/ into the twin's landing area; Dagster's landing_s
 	else echo "prices: nothing new"; fi
 	touch $(TWIN_PRICES_MARK)
 
-twin-bronze: twin-up ## Run the Bronze job on the twin now, without waiting for the sensor
-	$(TWIN) exec dagster-code dagster job execute -m gridprice_orchestration -j bronze_job
+twin-pipeline: twin-up ## Run the pipeline (Bronze, Silver) on the twin now, without waiting for the sensor
+	$(TWIN) exec dagster-code dagster job execute -m gridprice_orchestration -j pipeline_job
 
 twin-logs: ## Follow the twin's logs (SERVICE=dagster-code for one service)
 	$(TWIN) logs -f $(SERVICE)

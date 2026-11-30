@@ -1,0 +1,6 @@
+resources:
+  schemas:
+    silver:
+      catalog_name: ${var.catalog}
+      name: silver
+      comment: Deduplicated, rule-checked data; rejected rows in <dataset>_quarantine with reasons

@@ -11,3 +11,8 @@ pyarrow==24.0.0
 grpcio-status==1.85.4
 googleapis-common-protos==1.76.0
 zstandard==0.25.0
+
+# Spark unit tests (make test-spark): .venv's pyspark is Databricks Connect, so DataFrame tests
+# with a local SparkSession run in this image. Same pytest as pyproject.toml's dev group.
+pytest==9.2.0
+chispa==0.12.0
