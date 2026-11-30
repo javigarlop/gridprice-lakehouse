@@ -17,7 +17,19 @@ resources:
           wait_after_last_change_seconds: 60
           min_time_between_triggers_seconds: 60
       max_concurrent_runs: 1
+      # Serverless job compute for the Python task; the pipeline task brings its own.
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
       tasks:
         - task_key: bronze
           pipeline_task:
             pipeline_id: ${resources.pipelines.gridprice.id}
+        # Customers load with COPY INTO, a SQL command that can't run inside the
+        # declarative pipeline. No depends_on, so it runs next to the pipeline task.
+        - task_key: bronze_customers
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gridprice/jobs/bronze_customers.py
+            parameters: ["--catalog", "${var.catalog}"]
