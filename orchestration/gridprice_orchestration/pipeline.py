@@ -24,6 +24,8 @@ BRONZE = ("prices", "tariffs", "customers", "meters", "readings")
 SILVER = {
     "readings": ("readings", "meters"),
     "readings_quarantine": ("readings", "meters"),
+    "prices": ("prices",),
+    "prices_quarantine": ("prices",),
 }
 LANDING = Path("/twin/landing/raw")
 SPEC = "/opt/gridprice/src/gridprice/pipelines/twin.spark-pipeline.yml"

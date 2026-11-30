@@ -19,6 +19,18 @@ def test_readings_rules_load_in_file_order() -> None:
     ]
 
 
+def test_prices_rules_load_in_file_order() -> None:
+    names = [r.name for r in load_rules("prices")]
+    assert names == [
+        "zone_known",
+        "price_present",
+        "price_plausible",
+        "resolution_known",
+        "mtu_in_delivery_day",
+        "day_complete",
+    ]
+
+
 def test_multiline_condition_is_stripped() -> None:
     spike = next(r for r in load_rules("readings") if r.name == "consumption_not_spike")
     assert spike.condition.endswith("15 * _meter_mean_kwh")
