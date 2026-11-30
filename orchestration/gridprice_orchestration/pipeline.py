@@ -1,8 +1,8 @@
-"""Bronze on the twin: the Dagster counterpart of the Databricks ingest job.
+"""The gridprice pipeline on the twin: the Dagster counterpart of the Databricks ingest job.
 
 On Databricks, a file arrival trigger starts the Lakeflow pipeline when files land in the
-Volume (ADR 0001). Here, a sensor watches the twin's landing folder and runs the same Bronze
-pipeline code with open-source ``spark-pipelines`` (``twin.spark-pipeline.yml``).
+Volume (ADR 0001). Here, a sensor watches the twin's landing folder and runs the same pipeline
+code (Bronze, Silver) with open-source ``spark-pipelines`` (``twin.spark-pipeline.yml``).
 """
 
 import os
@@ -15,8 +15,16 @@ import dagster as dg
 from pyspark.sql import SparkSession
 from twin_uc import CATALOG, ensure_schema
 
-SCHEMA = "bronze"
-TABLES = ("prices", "tariffs", "customers", "meters", "readings")
+SCHEMAS = {
+    "bronze": "Raw landed data, one row per landed file row",
+    "silver": "Deduplicated, rule-checked data; rejected rows in <dataset>_quarantine",
+}
+BRONZE = ("prices", "tariffs", "customers", "meters", "readings")
+# Silver table -> the Bronze tables it reads, for the asset graph.
+SILVER = {
+    "readings": ("readings", "meters"),
+    "readings_quarantine": ("readings", "meters"),
+}
 LANDING = Path("/twin/landing/raw")
 SPEC = "/opt/gridprice/src/gridprice/pipelines/twin.spark-pipeline.yml"
 # Like the Databricks trigger's wait_after_last_change_seconds: one delivery writes many files,
@@ -24,16 +32,25 @@ SPEC = "/opt/gridprice/src/gridprice/pipelines/twin.spark-pipeline.yml"
 QUIET_SECONDS = 30
 
 
-@dg.multi_asset(
-    specs=[
-        dg.AssetSpec(["bronze", table], kinds={"spark", "delta"}, group_name="bronze")
-        for table in TABLES
-    ],
-    name="bronze",
-)
-def bronze(context: dg.AssetExecutionContext) -> Iterator[dg.MaterializeResult]:
-    """Load new landed files into the five Bronze tables with one ``spark-pipelines`` update."""
-    ensure_schema(SCHEMA, "Raw landed data, one row per landed file row")
+SPECS = [
+    dg.AssetSpec(["bronze", table], kinds={"spark", "delta"}, group_name="bronze")
+    for table in BRONZE
+] + [
+    dg.AssetSpec(
+        ["silver", table],
+        deps=[["bronze", source] for source in sources],
+        kinds={"spark", "delta"},
+        group_name="silver",
+    )
+    for table, sources in SILVER.items()
+]
+
+
+@dg.multi_asset(specs=SPECS, name="gridprice_pipeline")
+def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.MaterializeResult]:
+    """Update every Bronze and Silver table with one ``spark-pipelines`` run."""
+    for schema, comment in SCHEMAS.items():
+        ensure_schema(schema, comment)
     # Working directory /tmp: Spark writes scratch files to it, and the code mount is read-only.
     process = subprocess.run(  # noqa: S603 - fixed command, no user input
         ["/opt/spark/bin/spark-pipelines", "run", "--spec", SPEC],
@@ -51,13 +68,13 @@ def bronze(context: dg.AssetExecutionContext) -> Iterator[dg.MaterializeResult]:
     if process.returncode != 0:
         raise dg.Failure("spark-pipelines run failed", metadata={"output": output})
 
-    spark = SparkSession.builder.appName("bronze-counts").getOrCreate()
+    spark = SparkSession.builder.appName("pipeline-counts").getOrCreate()
     try:
-        for table in TABLES:
-            name = f"{CATALOG}.{SCHEMA}.{table}"
+        for spec in SPECS:
+            name = ".".join([CATALOG, *spec.key.path])
             df = spark.table(name)
             yield dg.MaterializeResult(
-                asset_key=["bronze", table],
+                asset_key=spec.key,
                 metadata={
                     "table": name,
                     "rows": df.count(),
@@ -68,14 +85,16 @@ def bronze(context: dg.AssetExecutionContext) -> Iterator[dg.MaterializeResult]:
         spark.stop()
 
 
-bronze_job = dg.define_asset_job("bronze_job", selection=dg.AssetSelection.groups("bronze"))
+pipeline_job = dg.define_asset_job(
+    "pipeline_job", selection=dg.AssetSelection.assets(gridprice_pipeline)
+)
 
 
 @dg.sensor(
-    job=bronze_job, minimum_interval_seconds=30, default_status=dg.DefaultSensorStatus.RUNNING
+    job=pipeline_job, minimum_interval_seconds=30, default_status=dg.DefaultSensorStatus.RUNNING
 )
 def landing_sensor(context: dg.SensorEvaluationContext) -> dg.SensorResult | dg.SkipReason:
-    """Start ``bronze_job`` when new files have landed and the folder has been quiet a while.
+    """Start ``pipeline_job`` when new files have landed and the folder has been quiet a while.
 
     The cursor is the newest file modification time already handed to a run, so files with the
     same path that are overwritten later start a run too. The pipeline still skips them

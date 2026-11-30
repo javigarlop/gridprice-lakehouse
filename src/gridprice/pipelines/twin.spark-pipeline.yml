@@ -1,6 +1,7 @@
 # The twin's counterpart of resources/gridprice.pipeline.yml: open-source Spark Declarative
 # Pipelines (`spark-pipelines run --spec`) on Unity Catalog OSS. Same Bronze files, plus
-# customers, which COPY INTO loads on Databricks (ADR 0006). Run by the Dagster asset `bronze`.
+# customers, which COPY INTO loads on Databricks (ADR 0006), and the same Silver files.
+# Run by the Dagster asset `gridprice_pipeline`.
 name: gridprice
 catalog: gridprice_twin
 database: bronze
@@ -20,3 +21,5 @@ libraries:
       include: bronze/**
   - glob:
       include: bronze_twin/**
+  - glob:
+      include: silver/**

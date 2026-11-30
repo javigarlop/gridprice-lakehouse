@@ -6,10 +6,10 @@ Loaded by the dagster-code container (`dagster code-server start -m gridprice_or
 import dagster as dg
 
 from gridprice_orchestration.assets import twin_heartbeat
-from gridprice_orchestration.bronze import bronze, bronze_job, landing_sensor
+from gridprice_orchestration.pipeline import gridprice_pipeline, landing_sensor, pipeline_job
 
 defs = dg.Definitions(
-    assets=[twin_heartbeat, bronze],
-    jobs=[bronze_job],
+    assets=[twin_heartbeat, gridprice_pipeline],
+    jobs=[pipeline_job],
     sensors=[landing_sensor],
 )
