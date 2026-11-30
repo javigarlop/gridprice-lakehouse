@@ -27,7 +27,7 @@ servers:
   - server: twin_spark
     type: databricks
     catalog: gridprice_twin
-    schema: bronze
+    schema: spike_datacontract
   # Databricks, through a SQL warehouse. The host comes from
   # DATACONTRACT_DATABRICKS_SERVER_HOSTNAME, so it isn't committed.
   - server: dev

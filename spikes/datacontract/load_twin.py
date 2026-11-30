@@ -1,8 +1,10 @@
 """Spike 4: load local landing/prices files into two twin Delta tables (make spike-datacontract).
 
-- gridprice_twin.bronze.prices: a Unity Catalog managed table, like the ones spark-pipelines
-  creates. Linked from .twin/warehouse/_spike_datacontract/prices_managed, because its folder
-  name is a UUID and the contract needs a fixed path.
+- gridprice_twin.spike_datacontract.prices: a Unity Catalog managed table, like the ones
+  spark-pipelines creates. Not bronze.prices: the twin's Bronze pipeline owns that one, and this
+  script drops and recreates its table. Linked from
+  .twin/warehouse/_spike_datacontract/prices_managed, because its folder name is a UUID and the
+  contract needs a fixed path.
 - .twin/warehouse/gridprice_twin/spike_datacontract/prices_external: the same rows, written by
   plain Delta to a path, not registered in UC.
 
@@ -20,7 +22,7 @@ from pyspark.sql import functions as F
 from twin_uc import CATALOG, ensure_schema
 
 LANDING = "/opt/landing/prices"
-MANAGED = f"{CATALOG}.bronze.prices"
+MANAGED = f"{CATALOG}.spike_datacontract.prices"
 EXTERNAL = f"/twin/warehouse/{CATALOG}/spike_datacontract/prices_external"
 LINK = Path("/twin/warehouse/_spike_datacontract/prices_managed")
 
@@ -36,7 +38,7 @@ def protocol(table_dir: str) -> dict[str, object]:
 
 
 def main() -> None:
-    ensure_schema("bronze", "Bronze, as on Databricks")
+    ensure_schema("spike_datacontract", "Spike 4: data contract tests")
     spark = SparkSession.builder.appName("spike-datacontract-load").getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")
     rows = spark.read.parquet(f"{LANDING}/*/*.parquet").select(
