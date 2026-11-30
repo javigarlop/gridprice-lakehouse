@@ -3,6 +3,7 @@
 #   make twin-up         start UC OSS (http://localhost:8090) and Dagster (http://localhost:3000)
 #   make twin-smoke      Spark writes and reads a Delta table registered in Unity Catalog
 #   make twin-heartbeat  Dagster materializes a Spark asset in the dagster-code container
+#   make twin-deliver    copy landing/ into the twin's landing area; Dagster's sensor loads Bronze
 #   make twin-down       stop everything (catalog, tables and Dagster history are kept)
 name: gridprice-twin
 
@@ -88,6 +89,10 @@ services:
       - *dagster-yaml
       - *dagster-storage
       - ../../orchestration:/opt/gridprice/orchestration:ro
+      # The shared pipeline code (src/gridprice/pipelines), the same files Databricks runs.
+      - ../../src:/opt/gridprice/src:ro
+      # The twin's landing area, laid out like the prod Volume (make twin-deliver writes it).
+      - ../../.twin/landing:/twin/landing:ro
       - ./spark:/opt/twin:ro
       - ./spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
       - ../../.twin/warehouse:/twin/warehouse
@@ -95,7 +100,7 @@ services:
     environment:
       <<: *dagster-env
       UC_URI: http://uc:8080
-      PYTHONPATH: /opt/gridprice/orchestration:/opt/twin
+      PYTHONPATH: /opt/gridprice/orchestration:/opt/gridprice/src:/opt/twin
     ports:
       - "127.0.0.1:4041:4040"
     mem_limit: 1536m

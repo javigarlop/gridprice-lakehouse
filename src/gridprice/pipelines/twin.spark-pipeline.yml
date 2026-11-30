@@ -1,0 +1,22 @@
+# The twin's counterpart of resources/gridprice.pipeline.yml: open-source Spark Declarative
+# Pipelines (`spark-pipelines run --spec`) on Unity Catalog OSS. Same Bronze files, plus
+# customers, which COPY INTO loads on Databricks (ADR 0006). Run by the Dagster asset `bronze`.
+name: gridprice
+catalog: gridprice_twin
+database: bronze
+# Streaming checkpoints (the file source's record of files read); kept between runs, so each run
+# loads only new files.
+storage: file:///twin/warehouse/_pipelines/gridprice
+configuration:
+  gridprice.platform: twin
+  gridprice.landing_path: /twin/landing/raw
+  # Tables are Delta, as on Databricks; Spark's own default is parquet (ADR 0003).
+  spark.sql.sources.default: delta
+  # Spark's file source needs a schema up front; this infers it from the files, as Auto Loader
+  # does. Like Auto Loader, it fails if a dataset folder is empty.
+  spark.sql.streaming.schemaInference: "true"
+libraries:
+  - glob:
+      include: bronze/**
+  - glob:
+      include: bronze_twin/**

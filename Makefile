@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices generate upload-synthetic-dev test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices generate upload-synthetic-dev test-entsoe test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-bronze twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -58,7 +58,7 @@ check: lint cov audit ## Run every quality check
 TWIN := docker compose -f infra/compose/compose.yml
 
 twin-up: ## Start the twin: Unity Catalog OSS (:8090), Postgres, Dagster UI (http://localhost:3000)
-	mkdir -p .twin/warehouse
+	mkdir -p .twin/warehouse .twin/landing
 	$(TWIN) up -d --build --wait
 
 twin-smoke: twin-up ## Spark writes and reads a Delta table registered in Unity Catalog OSS
@@ -74,6 +74,26 @@ twin-sql: twin-up ## Spark SQL on the twin: Q="SELECT ..." runs a query, no Q op
 		--properties-file /opt/twin/spark-defaults.conf \
 		--conf spark.sql.catalogImplementation=in-memory $(if $(Q),-e "$(Q)")
 
+# The twin's counterpart of the two GitHub workflows' uploads to the prod Volume, with the same
+# layout: synthetic datasets by file name (an unchanged file is not copied again; copies get the
+# delivery time as mtime, which the sensor watches), and prices
+# changed since the last delivery into a new run=<UTC time>/ folder.
+TWIN_RAW := .twin/landing/raw
+TWIN_PRICES_MARK := .twin/landing/.prices-delivered
+twin-deliver: ## Copy landing/ into the twin's landing area; Dagster's landing_sensor then loads Bronze
+	for dataset in $(SYNTHETIC_DATASETS); do \
+		mkdir -p $(TWIN_RAW)/$$dataset && rsync -r --checksum landing/$$dataset/ $(TWIN_RAW)/$$dataset/ || exit 1; \
+	done
+	run=$(TWIN_RAW)/prices/run=$$(date -u +%Y%m%dT%H%M%SZ); \
+	files=$$(cd landing/prices && if [ -f ../../$(TWIN_PRICES_MARK) ]; then find . -name '*.parquet' -newer ../../$(TWIN_PRICES_MARK); else find . -name '*.parquet'; fi); \
+	if [ -n "$$files" ]; then \
+		mkdir -p $$run && (cd landing/prices && rsync -rR $$files ../../$$run/) && echo "prices -> $$run"; \
+	else echo "prices: nothing new"; fi
+	touch $(TWIN_PRICES_MARK)
+
+twin-bronze: twin-up ## Run the Bronze job on the twin now, without waiting for the sensor
+	$(TWIN) exec dagster-code dagster job execute -m gridprice_orchestration -j bronze_job
+
 twin-logs: ## Follow the twin's logs (SERVICE=dagster-code for one service)
 	$(TWIN) logs -f $(SERVICE)
 
@@ -82,8 +102,8 @@ twin-down: ## Stop the twin (catalog, table files and Dagster history are kept)
 
 # Spike 2 runs in a one-off dagster-code container: its image has spark-pipelines' Python
 # dependencies. Working dir /tmp, because Spark writes scratch files to the working directory.
-SPIKE_RUN := $(TWIN) run --rm -w /tmp \
-	-v $(CURDIR)/spikes/auto_cdc:/opt/spike:ro -v $(CURDIR)/.twin/landing:/twin/landing
+# The service already mounts .twin/landing at /twin/landing.
+SPIKE_RUN := $(TWIN) run --rm -w /tmp -v $(CURDIR)/spikes/auto_cdc:/opt/spike:ro
 SPIKE_CDC := $(SPIKE_RUN) dagster-code
 
 spike-auto-cdc: twin-up ## Spike 2: AUTO CDC (SCD1) with spark-pipelines on UC OSS, three CDC batches
