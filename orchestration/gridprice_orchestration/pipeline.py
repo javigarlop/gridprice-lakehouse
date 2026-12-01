@@ -2,7 +2,9 @@
 
 On Databricks, a file arrival trigger starts the Lakeflow pipeline when files land in the
 Volume (ADR 0001). Here, a sensor watches the twin's landing folder and runs the same pipeline
-code (Bronze, Silver) with open-source ``spark-pipelines`` (``twin.spark-pipeline.yml``).
+code (Bronze, Silver) with open-source ``spark-pipelines``, in two runs: Bronze
+(``twin.bronze.spark-pipeline.yml``), then Silver (``twin.silver.spark-pipeline.yml``). In one
+run, Silver read the Bronze of the run before (ADR 0008).
 """
 
 import os
@@ -35,17 +37,31 @@ SILVER = {
     "meters_quarantine": ("meters", "customers"),
 }
 LANDING = Path("/twin/landing/raw")
-SPEC = "/opt/gridprice/src/gridprice/pipelines/twin.spark-pipeline.yml"
+PIPELINES = Path("/opt/gridprice/src/gridprice/pipelines")
+# Run in this order, each after the one before has finished.
+PIPELINE_SPECS = (
+    str(PIPELINES / "twin.bronze.spark-pipeline.yml"),
+    str(PIPELINES / "twin.silver.spark-pipeline.yml"),
+)
 # Like the Databricks trigger's wait_after_last_change_seconds: one delivery writes many files,
 # so wait until the folder has been quiet for this long, then start one run.
 QUIET_SECONDS = 30
-# A full Bronze + Silver run takes about 4 minutes (2026-12-01); a run still going after this is
-# taken as hung. GRIDPRICE_PIPELINE_TIMEOUT_SECONDS overrides it.
+# A full Bronze + Silver update takes about 4 minutes (2026-12-01); a run (Bronze or Silver)
+# still going after this is taken as hung. GRIDPRICE_PIPELINE_TIMEOUT_SECONDS overrides it.
 DEFAULT_TIMEOUT_SECONDS = 30 * 60
 
 
+# The landing asset of the synthetic datasets (gridprice_orchestration.delivery), by key: the
+# delivery module imports this one.
+SYNTHETIC_LANDING = dg.AssetKey(["landing", "synthetic"])
+
 SPECS = [
-    dg.AssetSpec(["bronze", table], kinds={"spark", "delta"}, group_name="bronze")
+    dg.AssetSpec(
+        ["bronze", table],
+        deps=[] if table == "prices" else [SYNTHETIC_LANDING],
+        kinds={"spark", "delta"},
+        group_name="bronze",
+    )
     for table in BRONZE
 ] + [
     dg.AssetSpec(
@@ -62,8 +78,8 @@ def timeout_seconds() -> int:
     return int(os.environ.get("GRIDPRICE_PIPELINE_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
 
 
-def run_spark_pipelines() -> tuple[int | None, str]:
-    """Run the twin's pipeline; return its exit code (None if it timed out) and its log's end.
+def run_spark_pipelines(spec: str) -> tuple[int | None, str]:
+    """Run one twin pipeline; return its exit code (None if it timed out) and its log's end.
 
     ``spark-pipelines`` starts a Spark Connect server JVM and a Python client. If the JVM dies
     (killed at the container's memory limit, 2026-12-01), the client waits for it forever. So
@@ -71,7 +87,7 @@ def run_spark_pipelines() -> tuple[int | None, str]:
     the JVM included.
     """
     process = subprocess.Popen(  # noqa: S603 - fixed command, no user input
-        ["/opt/spark/bin/spark-pipelines", "run", "--spec", SPEC],
+        ["/opt/spark/bin/spark-pipelines", "run", "--spec", spec],
         # Working directory /tmp: Spark writes scratch files to it; the code mount is read-only.
         cwd="/tmp",  # noqa: S108 - container scratch directory
         # One stream: the Python traceback of a failed import goes to stdout, Spark's logs to
@@ -93,18 +109,21 @@ def run_spark_pipelines() -> tuple[int | None, str]:
 
 @dg.multi_asset(specs=SPECS, name="gridprice_pipeline")
 def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.MaterializeResult]:
-    """Update every Bronze and Silver table with one ``spark-pipelines`` run."""
+    """Update every Bronze table, then every Silver table, with two ``spark-pipelines`` runs."""
     for schema, comment in SCHEMAS.items():
         ensure_schema(schema, comment)
-    returncode, output = run_spark_pipelines()
-    context.log.info(output)
-    if returncode is None:
-        raise dg.Failure(
-            f"spark-pipelines run timed out after {timeout_seconds()} s and was killed",
-            metadata={"output": output},
-        )
-    if returncode != 0:
-        raise dg.Failure("spark-pipelines run failed", metadata={"output": output})
+    for spec in PIPELINE_SPECS:
+        name = Path(spec).name
+        returncode, output = run_spark_pipelines(spec)
+        context.log.info(f"{name}:\n{output}")
+        if returncode is None:
+            raise dg.Failure(
+                f"spark-pipelines run of {name} timed out after {timeout_seconds()} s and was "
+                "killed",
+                metadata={"output": output},
+            )
+        if returncode != 0:
+            raise dg.Failure(f"spark-pipelines run of {name} failed", metadata={"output": output})
 
     spark = SparkSession.builder.appName("pipeline-counts").getOrCreate()
     try:

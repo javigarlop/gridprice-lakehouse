@@ -30,8 +30,13 @@ SILVER_COLUMNS = (
 
 
 def known_customers(customers: DataFrame) -> DataFrame:
-    """Every customer ID in any snapshot, for the ``customer_known`` rule."""
-    return customers.select("customer_id").distinct().withColumn("_customer_known", F.lit(True))
+    """Every customer ID in any snapshot, for the ``customer_known`` rule.
+
+    ``groupBy``, not ``distinct()``: like ``drop()``, open-source ``spark-pipelines`` 4.2 resolves
+    a ``distinct()`` while it registers the flow, which fails on a fresh twin (``make test-twin``,
+    2026-12-01; see ``gridprice.silver.without``).
+    """
+    return customers.groupBy("customer_id").agg(F.lit(True).alias("_customer_known"))
 
 
 def checked_meters(meters: DataFrame, customers: DataFrame, rules: Sequence[Rule]) -> DataFrame:

@@ -16,3 +16,9 @@ zstandard==0.25.0
 # with a local SparkSession run in this image. Same pytest as pyproject.toml's dev group.
 pytest==9.2.0
 chispa==0.12.0
+
+# The synthetic generator (gridprice.ingestion.synthetic), for the daily delivery asset. Same
+# versions as uv.lock; entsoe-py because the generator uses the ENTSO-E module's delivery window.
+entsoe-py==1.0.0
+faker==40.63.0
+pandera==0.36.0
