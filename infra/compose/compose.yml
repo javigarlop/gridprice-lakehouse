@@ -94,8 +94,9 @@ services:
       - ../../orchestration:/opt/gridprice/orchestration:ro
       # The shared pipeline code (src/gridprice/pipelines), the same files Databricks runs.
       - ../../src:/opt/gridprice/src:ro
-      # The twin's landing area, laid out like the prod Volume (make twin-deliver writes it).
-      - ../../.twin/landing:/twin/landing:ro
+      # The twin's landing area, laid out like the prod Volume. Written by make twin-deliver and
+      # by the synthetic_delivery asset (gridprice_orchestration.delivery), so not read-only.
+      - ../../.twin/landing:/twin/landing
       - ./spark:/opt/twin:ro
       - ./spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
       - ../../.twin/warehouse:/twin/warehouse

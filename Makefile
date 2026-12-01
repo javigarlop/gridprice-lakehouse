@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -37,6 +37,11 @@ test-spark: twin-up ## Run the Spark unit tests (chispa) in the twin's dagster-c
 	$(TWIN) run --rm --no-deps -w /opt/gridprice \
 		-v $(CURDIR)/tests:/opt/gridprice/tests:ro -v $(CURDIR)/pyproject.toml:/opt/gridprice/pyproject.toml:ro \
 		dagster-code python -m pytest -m spark -p no:cacheprovider tests/spark
+
+test-twin: twin-up ## Run the end-to-end re-delivery test on the twin (own catalog; about 16 min)
+	$(TWIN) run --rm -w /opt/gridprice \
+		-v $(CURDIR)/tests:/opt/gridprice/tests:ro -v $(CURDIR)/pyproject.toml:/opt/gridprice/pyproject.toml:ro \
+		dagster-code python -m pytest -m integration -p no:cacheprovider tests/twin
 
 test-databricks: ## Run the tests that use Databricks Connect on serverless (profile $(DATABRICKS_PROFILE))
 	uv run pytest -m databricks

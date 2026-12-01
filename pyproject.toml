@@ -88,7 +88,7 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers -m 'not integration and not databricks and not entsoe and not spark'"
 markers = [
     "entsoe: calls the live ENTSO-E API (needs ENTSOE_API_KEY; make test-entsoe)",
-    "integration: needs the open-source twin running (make twin-up)",
+    "integration: runs the real pipeline on the open-source twin (make test-twin)",
     "databricks: runs against the Databricks workspace (profile gridprice)",
     "spark: needs a local SparkSession; runs in the twin's dagster-code image (make test-spark)",
 ]

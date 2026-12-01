@@ -1,0 +1,15 @@
+# Silver on the twin, run after twin.bronze.spark-pipeline.yml has finished: the same Silver
+# files as resources/gridprice.pipeline.yml. Here Bronze is read as finished tables of the
+# catalog, not as datasets of this pipeline (why two runs: twin.bronze.spark-pipeline.yml).
+name: gridprice_silver
+catalog: gridprice_twin
+database: silver
+# Materialized views and temporary views only, so no checkpoints; spark-pipelines needs a
+# storage location all the same.
+storage: file:///twin/warehouse/_pipelines/gridprice_silver
+configuration:
+  gridprice.platform: twin
+  spark.sql.sources.default: delta
+libraries:
+  - glob:
+      include: silver/**
