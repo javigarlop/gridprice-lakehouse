@@ -24,6 +24,7 @@ from pyspark.sql import functions as F
 
 from gridprice.rules import Rule
 from gridprice.rules.spark import with_rejections
+from gridprice.silver import without
 
 # SDAC delivery days run midnight to midnight CET/CEST (as in gridprice.ingestion.entsoe, which
 # isn't imported here: it pulls in pandas and the HTTP client).
@@ -71,11 +72,8 @@ def latest_fetches(prices: DataFrame) -> DataFrame:
     """
     day = Window.partitionBy("bidding_zone", "delivery_date")
     fetch = F.struct("fetched_at_utc", "_source_file")
-    return (
-        prices.withColumn("_newest", F.max(fetch).over(day))
-        .where(fetch == F.col("_newest"))
-        .drop("_newest")
-    )
+    marked = prices.withColumn("_newest", F.max(fetch).over(day))
+    return without(marked.where(fetch == F.col("_newest")), "_newest")
 
 
 def day_minutes(day: Column) -> Column:

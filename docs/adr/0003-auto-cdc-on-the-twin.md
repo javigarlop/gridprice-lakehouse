@@ -1,6 +1,7 @@
 # 0003: No AUTO CDC on the open-source twin; SCD2 with dbt snapshots
 
-- **Status:** Accepted
+- **Status:** Accepted; the SCD2 decision is superseded by
+  [ADR 0007](0007-scd2-from-snapshots-in-silver.md) (2026-12-01). The AUTO CDC findings stand.
 - **Date:** 2026-11-29 (Phase 1, spike 2)
 
 ## Context
@@ -52,13 +53,14 @@ client.
 
 ## Decision
 
-- **The SCD2 tariff dimension is a dbt snapshot**, the same definition on both targets
-  (dbt-spark on the twin, dbt-databricks in prod). The spike's fallback.
+- ~~**The SCD2 tariff dimension is a dbt snapshot**, the same definition on both targets
+  (dbt-spark on the twin, dbt-databricks in prod). The spike's fallback.~~ Superseded: SCD2 is
+  built in Silver from the Bronze snapshots (ADR 0007).
 - **No AUTO CDC in shared pipeline code.** The twin can't run it, for any SCD type.
 
 ## Consequences
 
-- Phase 3 builds the tariff dimension with `dbt snapshot`. AUTO CDC SCD2 isn't used in the
+- ~~Phase 3 builds the tariff dimension with `dbt snapshot`.~~ Superseded by ADR 0007. AUTO CDC SCD2 isn't used in the
   project, so exam practice for it (Transformation section) has to come from the Databricks
   Academy courses.
 - **Silver's idempotent upserts (Phase 2) can't use AUTO CDC on the twin either.** Phase 2 has to
