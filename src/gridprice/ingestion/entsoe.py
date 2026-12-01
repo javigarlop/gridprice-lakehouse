@@ -19,6 +19,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pyarrow as pa
+import requests
+from entsoe.exceptions import NoMatchingDataError
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +103,14 @@ def to_frame(prices: pd.Series, zone: str, day: date, fetched_at: datetime) -> p
 
 def fetch_day(client: PriceClient, zone: str, day: date, fetched_at: datetime) -> pd.DataFrame:
     start, end = delivery_window(day)
-    return to_frame(client.query_day_ahead_prices(zone, start, end), zone, day, fetched_at)
+    try:
+        prices = client.query_day_ahead_prices(zone, start, end)
+    except NoMatchingDataError:
+        # ENTSO-E answers "No matching data found" for a day it hasn't published yet, such as
+        # tomorrow before about 12:45 CET (seen on 2026-12-01). Other times it returns an
+        # empty or out-of-window series, which to_frame() rejects with the same error.
+        raise NoPricesError(f"no prices for {zone} on {day}") from None
+    return to_frame(prices, zone, day, fetched_at)
 
 
 def landing_path(root: Path, zone: str, day: date) -> Path:
@@ -170,12 +179,19 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from entsoe.entsoe import EntsoePandasClient  # noqa: PLC0415 - keeps tests free of the HTTP client
 
-    client = EntsoePandasClient(api_key=os.environ["ENTSOE_API_KEY"], timeout=60, retry_delay=10)
+    api_key = os.environ["ENTSOE_API_KEY"]
+    client = EntsoePandasClient(api_key=api_key, timeout=60, retry_delay=10)
     try:
         run(client, days, args.zones, args.out)
     except MissingPricesError as error:
         # Exit 1 so the workflow run shows as failed; it still uploads the files written.
         log.error("%s (wrote %d files)", error, len(error.written))
+        return 1
+    except requests.HTTPError as error:
+        # entsoe-py leaves ENTSO-E's reason, an XML body, out of the message (a 403 on
+        # 2026-12-01 said only "Forbidden"), so log the body too, without the token.
+        body = error.response.text if error.response is not None else ""
+        log.error("%s\n%s", error, body[:2000].replace(api_key, "<hidden>"))
         return 1
     return 0
 
