@@ -5,6 +5,8 @@ from pathlib import Path
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
+import requests
+from entsoe.exceptions import NoMatchingDataError
 
 from gridprice.ingestion import entsoe
 
@@ -130,6 +132,48 @@ def test_main_fails_after_writing_the_other_days(
 
     assert entsoe.main(args) == 1
     assert (tmp_path / "prices/ES/2026-11-21.parquet").exists()
+
+
+class UnpublishedClient(FakeClient):
+    """Like ENTSO-E on 2026-12-01 before 12:45 CET: "No matching data found" for ES."""
+
+    def query_day_ahead_prices(
+        self, country_code: str, start: pd.Timestamp, end: pd.Timestamp
+    ) -> pd.Series:
+        if country_code == "ES":
+            raise NoMatchingDataError
+        return super().query_day_ahead_prices(country_code, start, end)
+
+
+def test_a_day_not_yet_published_is_skipped_not_a_crash(tmp_path: Path) -> None:
+    day = date(2026, 12, 2)
+
+    with pytest.raises(entsoe.MissingPricesError) as raised:
+        entsoe.run(UnpublishedClient(), [day], ["ES", "NL"], tmp_path)
+
+    assert raised.value.missing == [("ES", day)]
+    assert [p.relative_to(tmp_path).as_posix() for p in raised.value.written] == [
+        "prices/NL/2026-12-02.parquet"
+    ]
+
+
+def test_main_logs_entsoes_reason_for_an_http_error_without_the_token(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    response = requests.Response()
+    response.status_code = 403
+    response._content = b"<Reason><text>Token test-token is not allowed</text></Reason>"
+
+    class ForbiddenClient:
+        def query_day_ahead_prices(self, *_: object) -> pd.Series:
+            raise requests.HTTPError("403 Client Error: Forbidden", response=response)
+
+    monkeypatch.setenv("ENTSOE_API_KEY", "test-token")
+    monkeypatch.setattr("entsoe.entsoe.EntsoePandasClient", lambda **_: ForbiddenClient())
+
+    assert entsoe.main(["--date", "2026-12-01", "--out", str(tmp_path)]) == 1
+    assert "Token <hidden> is not allowed" in caplog.text
+    assert "test-token" not in caplog.text
 
 
 def test_a_gap_inside_a_day_still_stops_the_run(tmp_path: Path) -> None:
