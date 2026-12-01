@@ -80,6 +80,9 @@ services:
   dagster-code:
     <<: *dagster
     user: "0" # root, like the spark service, for the shared package cache
+    # An init process as PID 1 reaps the Spark JVMs each run leaves behind (they were zombies:
+    # Dagster's code server, PID 1 without it, doesn't reap them).
+    init: true
     depends_on:
       uc:
         condition: service_healthy
@@ -103,7 +106,11 @@ services:
       PYTHONPATH: /opt/gridprice/orchestration:/opt/gridprice/src:/opt/twin
     ports:
       - "127.0.0.1:4041:4040"
-    mem_limit: 1536m
+    # Raised from 1.5g (2026-12-01): a run's Spark JVM died at 1.5g (cause not confirmed) and the
+    # run hung (now a timeout, see gridprice_orchestration.pipeline). docker stats shows the limit
+    # reached on every run because it counts the page cache; the cgroup's memory.events shows
+    # oom_kill 0 on a full Bronze + Silver run at 2.5g.
+    mem_limit: 2560m
     command: ["dagster", "code-server", "start", "-h", "0.0.0.0", "-p", "4000", "-m", "gridprice_orchestration"]
     healthcheck:
       test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4000"]

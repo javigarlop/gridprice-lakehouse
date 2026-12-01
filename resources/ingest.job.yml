@@ -23,13 +23,19 @@ resources:
           spec:
             environment_version: "5"
       tasks:
-        - task_key: bronze
-          pipeline_task:
-            pipeline_id: ${resources.pipelines.gridprice.id}
         # Customers load with COPY INTO, a SQL command that can't run inside the
-        # declarative pipeline. No depends_on, so it runs next to the pipeline task.
+        # declarative pipeline. It runs first: Silver customers and meters in the
+        # pipeline read bronze.customers, so they see the same day's snapshot.
         - task_key: bronze_customers
           environment_key: default
           spark_python_task:
             python_file: ../src/gridprice/jobs/bronze_customers.py
             parameters: ["--catalog", "${var.catalog}"]
+        # ALL_DONE: the pipeline runs even if COPY INTO fails, so prices and readings
+        # still load; Silver customers then use the previous snapshot.
+        - task_key: bronze
+          depends_on:
+            - task_key: bronze_customers
+          run_if: ALL_DONE
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.gridprice.id}

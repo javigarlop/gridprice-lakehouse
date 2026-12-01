@@ -6,6 +6,7 @@ code (Bronze, Silver) with open-source ``spark-pipelines`` (``twin.spark-pipelin
 """
 
 import os
+import signal
 import subprocess
 import time
 from collections.abc import Iterator
@@ -26,12 +27,21 @@ SILVER = {
     "readings_quarantine": ("readings", "meters"),
     "prices": ("prices",),
     "prices_quarantine": ("prices",),
+    "tariffs": ("tariffs",),
+    "tariffs_quarantine": ("tariffs",),
+    "customers": ("customers", "tariffs"),
+    "customers_quarantine": ("customers", "tariffs"),
+    "meters": ("meters", "customers"),
+    "meters_quarantine": ("meters", "customers"),
 }
 LANDING = Path("/twin/landing/raw")
 SPEC = "/opt/gridprice/src/gridprice/pipelines/twin.spark-pipeline.yml"
 # Like the Databricks trigger's wait_after_last_change_seconds: one delivery writes many files,
 # so wait until the folder has been quiet for this long, then start one run.
 QUIET_SECONDS = 30
+# A full Bronze + Silver run takes about 4 minutes (2026-12-01); a run still going after this is
+# taken as hung. GRIDPRICE_PIPELINE_TIMEOUT_SECONDS overrides it.
+DEFAULT_TIMEOUT_SECONDS = 30 * 60
 
 
 SPECS = [
@@ -48,26 +58,52 @@ SPECS = [
 ]
 
 
-@dg.multi_asset(specs=SPECS, name="gridprice_pipeline")
-def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.MaterializeResult]:
-    """Update every Bronze and Silver table with one ``spark-pipelines`` run."""
-    for schema, comment in SCHEMAS.items():
-        ensure_schema(schema, comment)
-    # Working directory /tmp: Spark writes scratch files to it, and the code mount is read-only.
-    process = subprocess.run(  # noqa: S603 - fixed command, no user input
+def timeout_seconds() -> int:
+    return int(os.environ.get("GRIDPRICE_PIPELINE_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
+
+
+def run_spark_pipelines() -> tuple[int | None, str]:
+    """Run the twin's pipeline; return its exit code (None if it timed out) and its log's end.
+
+    ``spark-pipelines`` starts a Spark Connect server JVM and a Python client. If the JVM dies
+    (killed at the container's memory limit, 2026-12-01), the client waits for it forever. So
+    the run gets its own process group and a timeout, and on timeout the whole group is killed,
+    the JVM included.
+    """
+    process = subprocess.Popen(  # noqa: S603 - fixed command, no user input
         ["/opt/spark/bin/spark-pipelines", "run", "--spec", SPEC],
+        # Working directory /tmp: Spark writes scratch files to it; the code mount is read-only.
         cwd="/tmp",  # noqa: S108 - container scratch directory
         # One stream: the Python traceback of a failed import goes to stdout, Spark's logs to
         # stderr, and the end of the combined output shows what went wrong.
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,
         env=os.environ,
+        start_new_session=True,
     )
-    output = process.stdout[-5000:]
+    try:
+        output, _ = process.communicate(timeout=timeout_seconds())
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        output, _ = process.communicate()
+        return None, output[-5000:]
+    return process.returncode, output[-5000:]
+
+
+@dg.multi_asset(specs=SPECS, name="gridprice_pipeline")
+def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.MaterializeResult]:
+    """Update every Bronze and Silver table with one ``spark-pipelines`` run."""
+    for schema, comment in SCHEMAS.items():
+        ensure_schema(schema, comment)
+    returncode, output = run_spark_pipelines()
     context.log.info(output)
-    if process.returncode != 0:
+    if returncode is None:
+        raise dg.Failure(
+            f"spark-pipelines run timed out after {timeout_seconds()} s and was killed",
+            metadata={"output": output},
+        )
+    if returncode != 0:
         raise dg.Failure("spark-pipelines run failed", metadata={"output": output})
 
     spark = SparkSession.builder.appName("pipeline-counts").getOrCreate()

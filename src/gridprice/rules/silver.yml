@@ -59,3 +59,71 @@ prices:
     # A delivery day in market time is 23, 24 or 25 hours long (DST); the MTUs must cover it.
     description: The fetch's MTUs add up to the full length of the delivery day.
     condition: coalesce(_day_minutes = _expected_day_minutes, false)
+
+# Tariffs, customers and meters land as daily snapshots. Their rules run on each snapshot row;
+# rejected rows are left out of the Silver history (gridprice.silver.snapshots).
+
+tariffs:
+  - name: country_known
+    description: The tariff is sold in a country the retailer serves.
+    condition: coalesce(country_code IN ('ES', 'NL', 'DE'), false)
+
+  - name: tariff_type_known
+    description: The tariff is FIXED or DYNAMIC.
+    condition: coalesce(tariff_type IN ('FIXED', 'DYNAMIC'), false)
+
+  - name: price_matches_type
+    description: >-
+      A fixed tariff has a positive energy price and no markup; a dynamic one has a markup of
+      zero or more and no energy price (it pays the day-ahead price).
+    condition: >-
+      coalesce(
+        (tariff_type = 'FIXED' AND energy_price_eur_kwh > 0 AND markup_eur_kwh IS NULL)
+        OR (tariff_type = 'DYNAMIC' AND markup_eur_kwh >= 0 AND energy_price_eur_kwh IS NULL),
+        false)
+
+  - name: standing_charge_not_negative
+    description: The monthly standing charge is zero or more.
+    condition: coalesce(standing_charge_eur_month >= 0, false)
+
+  - name: price_valid_from_present
+    description: The price has a start date, which the history uses as valid_from.
+    condition: price_valid_from IS NOT NULL
+
+customers:
+  - name: tariff_known
+    description: The customer's tariff appears in a tariffs snapshot.
+    condition: _tariff_country IS NOT NULL
+
+  - name: tariff_in_country
+    description: The customer's tariff is sold in the customer's country.
+    condition: _tariff_country IS NULL OR coalesce(_tariff_country = country_code, false)
+
+  - name: zone_matches_country
+    description: The bidding zone is the one of the customer's country (DE is in DE_LU).
+    condition: >-
+      coalesce(bidding_zone = CASE country_code
+        WHEN 'ES' THEN 'ES' WHEN 'NL' THEN 'NL' WHEN 'DE' THEN 'DE_LU' END, false)
+
+  - name: change_dates_valid
+    description: >-
+      The contract has a start date, and the last change is on or after it; the history uses
+      both as valid_from.
+    condition: coalesce(last_changed_on >= contract_start_date, false)
+
+meters:
+  - name: customer_known
+    description: The meter's customer appears in a customers snapshot.
+    condition: _customer_known IS NOT NULL
+
+  - name: zone_known
+    description: The meter is in a bidding zone Silver has prices for.
+    condition: coalesce(bidding_zone IN ('ES', 'NL', 'DE_LU'), false)
+
+  - name: annual_kwh_positive
+    description: The expected yearly consumption is above zero (the spike rule divides by it).
+    condition: coalesce(expected_annual_kwh > 0, false)
+
+  - name: lifetime_valid
+    description: The meter has an install date, and is removed after it, if at all.
+    condition: installed_on IS NOT NULL AND coalesce(removed_on > installed_on, removed_on IS NULL)

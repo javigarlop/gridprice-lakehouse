@@ -15,7 +15,7 @@ The dataset type differs by target:
   4.2) has no expectations and no ``private`` option.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar
 
 from pyspark.sql import SparkSession
@@ -26,9 +26,16 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 
 def checked_dataset(
-    spark: SparkSession, name: str, rules: Sequence[Rule], comment: str
+    spark: SparkSession,
+    name: str,
+    rules: Sequence[Rule],
+    comment: str,
+    table_properties: Mapping[str, str] | None = None,
 ) -> Callable[[F], None]:
-    """Define ``name`` from the decorated function, as the target's checked dataset type."""
+    """Define ``name`` from the decorated function, as the target's checked dataset type.
+
+    ``table_properties`` apply to the stored dataset on Databricks; a temporary view has none.
+    """
     # Imported here: outside a pipeline (unit tests), Databricks Connect's pyspark.pipelines
     # needs Databricks' dlt module to import.
     from pyspark import pipelines as dp  # noqa: PLC0415
@@ -38,7 +45,9 @@ def checked_dataset(
 
     # Any: Databricks Connect's stubs type a decorator's result too narrowly to chain them.
     expectations: Any = dp.expect_all({rule.name: rule.condition for rule in rules})
-    stored: Any = dp.materialized_view(name=name, comment=comment, private=True)
+    stored: Any = dp.materialized_view(
+        name=name, comment=comment, private=True, table_properties=dict(table_properties or {})
+    )
 
     def define(function: F) -> None:
         stored(expectations(function))

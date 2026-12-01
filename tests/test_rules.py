@@ -55,3 +55,27 @@ def test_unknown_dataset_raises() -> None:
 def test_invalid_documents_are_refused(document: dict[str, object], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         parse_rules(document)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("dataset", "names"),
+    [
+        (
+            "tariffs",
+            [
+                "country_known",
+                "tariff_type_known",
+                "price_matches_type",
+                "standing_charge_not_negative",
+                "price_valid_from_present",
+            ],
+        ),
+        (
+            "customers",
+            ["tariff_known", "tariff_in_country", "zone_matches_country", "change_dates_valid"],
+        ),
+        ("meters", ["customer_known", "zone_known", "annual_kwh_positive", "lifetime_valid"]),
+    ],
+)
+def test_snapshot_rules_load_in_file_order(dataset: str, names: list[str]) -> None:
+    assert [r.name for r in load_rules(dataset)] == names

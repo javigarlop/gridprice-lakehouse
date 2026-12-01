@@ -68,11 +68,14 @@ def dp(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     return module
 
 
-def define_checked(platform: str) -> list[tuple[str, tuple, dict, object]]:
+def define_checked(
+    platform: str, table_properties: dict[str, str] | None = None
+) -> list[tuple[str, tuple, dict, object]]:
     def dataset() -> None: ...
 
     spark = session(**{"gridprice.platform": platform})
-    checked_dataset(spark, "readings_checked", load_rules("readings"), "c")(dataset)
+    rules = load_rules("readings")
+    checked_dataset(spark, "readings_checked", rules, "c", table_properties)(dataset)
     return sys.modules["pyspark.pipelines"].applied  # type: ignore[attr-defined,no-any-return]
 
 
@@ -88,7 +91,25 @@ def test_databricks_checked_dataset_is_a_private_mv_with_every_rule_as_expectati
     rules = load_rules("readings")
     assert (expect, args) == ("expect_all", ({r.name: r.condition for r in rules},))
     assert stored == "materialized_view"
-    assert kwargs == {"name": "readings_checked", "comment": "c", "private": True}
+    assert kwargs == {
+        "name": "readings_checked",
+        "comment": "c",
+        "private": True,
+        "table_properties": {},
+    }
+
+
+@pytest.mark.usefixtures("dp")
+def test_databricks_checked_dataset_gets_the_table_properties() -> None:
+    properties = {"delta.feature.timestampNtz": "supported"}
+    *_, (_, _, kwargs, _) = define_checked("databricks", properties)
+    assert kwargs["table_properties"] == properties
+
+
+@pytest.mark.usefixtures("dp")
+def test_twin_checked_dataset_ignores_table_properties() -> None:
+    [(_, _, kwargs, _)] = define_checked("twin", {"delta.feature.timestampNtz": "supported"})
+    assert "table_properties" not in kwargs
 
 
 def landing_session(platform: str) -> MagicMock:

@@ -12,6 +12,7 @@ from pyspark.sql import functions as F
 
 from gridprice.rules import Rule
 from gridprice.rules.spark import with_rejections
+from gridprice.silver import without
 
 KEY = ("meter_id", "mtu_start_utc")
 # 365 days of 96 MTUs: the basis of the spike rule's measured threshold (rules/silver.yml).
@@ -37,11 +38,8 @@ def latest_deliveries(readings: DataFrame) -> DataFrame:
     newest = Window.partitionBy(*KEY).orderBy(
         F.col("delivered_at_utc").desc(), F.col("_source_file").desc()
     )
-    return (
-        readings.withColumn("_rank", F.row_number().over(newest))
-        .where(F.col("_rank") == 1)
-        .drop("_rank")
-    )
+    ranked = readings.withColumn("_rank", F.row_number().over(newest))
+    return without(ranked.where(F.col("_rank") == 1), "_rank")
 
 
 def meter_means(meters: DataFrame) -> DataFrame:

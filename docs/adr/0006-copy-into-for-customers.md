@@ -58,7 +58,10 @@ Where COPY INTO could run:
     (from `_metadata`), `_ingested_at`.
   - The catalog arrives as `--catalog ${var.catalog}` and must match `[a-z][a-z0-9_]*`, because it
     is put into SQL text.
-  - No `depends_on`: it runs next to the pipeline task, not after it.
+  - ~~No `depends_on`: it runs next to the pipeline task, not after it.~~ **Changed 2026-12-01
+    ([ADR 0007](0007-scd2-from-snapshots-in-silver.md)):** it runs first, and the pipeline task
+    `depends_on` it with `run_if: ALL_DONE`, so Silver customers and meters see the same day's
+    snapshot, and a failed COPY INTO still doesn't stop the pipeline.
   - The file lives in `src/gridprice/jobs/`, not `src/gridprice/pipelines/bronze/`, because the
     pipeline's `glob` include would load it as a pipeline source.
 
@@ -81,7 +84,7 @@ Verified on dev on 2026-11-30:
   dataset: it doesn't show in the pipeline graph, and a pipeline full refresh does not reset it.
   To reload it, drop the table or run COPY INTO with `force`.
 - Customers and the pipeline can fail independently: a failed `bronze_customers` task doesn't stop
-  the Auto Loader tables, and the job run shows which task failed.
+  the Auto Loader tables, and the job run shows which task failed. (Still true with `run_if: ALL_DONE`, ADR 0007.)
 - The job still starts only on new files under `prices/`, so customers delivered at 06:30 UTC
   load at the prices run, about 13:30 UTC.
 - COPY INTO is Databricks-only. The twin loads customers through its own Dagster sensor like the
