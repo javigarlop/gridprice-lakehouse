@@ -76,6 +76,7 @@ omit = [
     "src/gridprice/pipelines/*",
     "src/gridprice/rules/spark.py",
     "src/gridprice/silver/*",
+    "src/gridprice/gold/*",
 ]
 
 [tool.coverage.report]

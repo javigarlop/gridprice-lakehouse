@@ -8,6 +8,7 @@ import pyspark
 import pytest
 
 from gridprice.jobs.bronze_customers import copy_customers
+from gridprice.platform.clustering import cluster_by
 from gridprice.platform.expectations import checked_dataset
 from gridprice.platform.landing import read_landing
 from gridprice.rules import load_rules
@@ -23,6 +24,14 @@ def test_unknown_platform_is_refused() -> None:
     spark = session(**{"gridprice.platform": "laptop", "gridprice.landing_path": "/x"})
     with pytest.raises(ValueError, match="must be one of"):
         read_landing(spark, "readings")
+
+
+def test_clustering_keys_are_set_on_databricks_only() -> None:
+    keys = ("local_date", "customer_id")
+    assert cluster_by(session(**{"gridprice.platform": "databricks"}), keys) == list(keys)
+    assert cluster_by(session(**{"gridprice.platform": "twin"}), keys) is None
+    with pytest.raises(ValueError, match="must be one of"):
+        cluster_by(session(**{"gridprice.platform": "laptop"}), keys)
 
 
 @pytest.mark.parametrize("catalog", ["gridprice_dev; DROP TABLE x", "Gridprice", "", "1dev"])

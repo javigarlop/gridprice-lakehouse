@@ -2,9 +2,10 @@
 
 On Databricks, a file arrival trigger starts the Lakeflow pipeline when files land in the
 Volume (ADR 0001). Here, a sensor watches the twin's landing folder and runs the same pipeline
-code (Bronze, Silver) with open-source ``spark-pipelines``, in two runs: Bronze
-(``twin.bronze.spark-pipeline.yml``), then Silver (``twin.silver.spark-pipeline.yml``). In one
-run, Silver read the Bronze of the run before (ADR 0008).
+code (Bronze, Silver, Gold) with open-source ``spark-pipelines``, in three runs, one per layer:
+``twin.bronze.spark-pipeline.yml``, ``twin.silver.spark-pipeline.yml``, then
+``twin.gold.spark-pipeline.yml``. In one run, a layer read the previous layer as it was before
+the run (Silver the old Bronze, Gold an empty Silver; ADR 0008).
 """
 
 import os
@@ -21,6 +22,7 @@ from twin_uc import CATALOG, ensure_schema
 SCHEMAS = {
     "bronze": "Raw landed data, one row per landed file row",
     "silver": "Deduplicated, rule-checked data; rejected rows in <dataset>_quarantine",
+    "gold": "Business facts built from Silver; cost per meter and 15-minute MTU",
 }
 BRONZE = ("prices", "tariffs", "customers", "meters", "readings")
 # Silver table -> the Bronze tables it reads, for the asset graph.
@@ -36,12 +38,15 @@ SILVER = {
     "meters": ("meters", "customers"),
     "meters_quarantine": ("meters", "customers"),
 }
+# Gold table -> the Silver tables it reads.
+GOLD = {"consumption_cost": ("readings", "meters", "customers", "tariffs", "prices")}
 LANDING = Path("/twin/landing/raw")
 PIPELINES = Path("/opt/gridprice/src/gridprice/pipelines")
 # Run in this order, each after the one before has finished.
 PIPELINE_SPECS = (
     str(PIPELINES / "twin.bronze.spark-pipeline.yml"),
     str(PIPELINES / "twin.silver.spark-pipeline.yml"),
+    str(PIPELINES / "twin.gold.spark-pipeline.yml"),
 )
 # Like the Databricks trigger's wait_after_last_change_seconds: one delivery writes many files,
 # so wait until the folder has been quiet for this long, then start one run.
@@ -55,23 +60,35 @@ DEFAULT_TIMEOUT_SECONDS = 30 * 60
 # delivery module imports this one.
 SYNTHETIC_LANDING = dg.AssetKey(["landing", "synthetic"])
 
-SPECS = [
-    dg.AssetSpec(
-        ["bronze", table],
-        deps=[] if table == "prices" else [SYNTHETIC_LANDING],
-        kinds={"spark", "delta"},
-        group_name="bronze",
-    )
-    for table in BRONZE
-] + [
-    dg.AssetSpec(
-        ["silver", table],
-        deps=[["bronze", source] for source in sources],
-        kinds={"spark", "delta"},
-        group_name="silver",
-    )
-    for table, sources in SILVER.items()
-]
+SPECS = (
+    [
+        dg.AssetSpec(
+            ["bronze", table],
+            deps=[] if table == "prices" else [SYNTHETIC_LANDING],
+            kinds={"spark", "delta"},
+            group_name="bronze",
+        )
+        for table in BRONZE
+    ]
+    + [
+        dg.AssetSpec(
+            ["silver", table],
+            deps=[["bronze", source] for source in sources],
+            kinds={"spark", "delta"},
+            group_name="silver",
+        )
+        for table, sources in SILVER.items()
+    ]
+    + [
+        dg.AssetSpec(
+            ["gold", table],
+            deps=[["silver", source] for source in sources],
+            kinds={"spark", "delta"},
+            group_name="gold",
+        )
+        for table, sources in GOLD.items()
+    ]
+)
 
 
 def timeout_seconds() -> int:
@@ -109,7 +126,7 @@ def run_spark_pipelines(spec: str) -> tuple[int | None, str]:
 
 @dg.multi_asset(specs=SPECS, name="gridprice_pipeline")
 def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.MaterializeResult]:
-    """Update every Bronze table, then every Silver table, with two ``spark-pipelines`` runs."""
+    """Update Bronze, then Silver, then Gold, with three ``spark-pipelines`` runs."""
     for schema, comment in SCHEMAS.items():
         ensure_schema(schema, comment)
     for spec in PIPELINE_SPECS:
@@ -130,14 +147,11 @@ def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.Materia
         for spec in SPECS:
             name = ".".join([CATALOG, *spec.key.path])
             df = spark.table(name)
-            yield dg.MaterializeResult(
-                asset_key=spec.key,
-                metadata={
-                    "table": name,
-                    "rows": df.count(),
-                    "files": df.select("_source_file").distinct().count(),
-                },
-            )
+            metadata: dict[str, str | int] = {"table": name, "rows": df.count()}
+            # Gold has no _source_file: its rows come from several Silver tables.
+            if "_source_file" in df.columns:
+                metadata["files"] = df.select("_source_file").distinct().count()
+            yield dg.MaterializeResult(asset_key=spec.key, metadata=metadata)
     finally:
         spark.stop()
 

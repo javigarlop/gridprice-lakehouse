@@ -62,3 +62,20 @@ the flows correctly.
 - Worth reporting upstream (Apache Spark, Spark Declarative Pipelines): a materialized view
   downstream of a streaming table that loads new data doesn't wait for that table. If a later
   Spark release fixes it, the twin can go back to one spec.
+
+## Update (2026-12-02): Gold gets a third spec
+
+The same thing happened one layer up, between two materialized views. With Gold
+(`gold.consumption_cost`) in the Silver spec, the run reported the Gold flow as COMPLETED, but
+Gold stayed empty: its Delta history had no `WRITE`. Each Silver refresh on the twin is
+`TRUNCATE`, `SET TBLPROPERTIES`, then `WRITE`, and Gold read Silver as it was between the
+`TRUNCATE` and the `WRITE`. Run alone afterwards (`twin.gold.spark-pipeline.yml`), Gold had one
+row per Silver reading (6,140,920 on 2026-12-02).
+
+So the cause is wider than streaming tables: in one open-source `spark-pipelines` 4.2 run, a
+dataset that reads another dataset of the same run as a catalog table doesn't see that run's
+data. The twin now runs one spec per layer, Bronze, Silver, then Gold (`PIPELINE_SPECS`), each
+reading the layer before as finished tables. Datasets that read a temporary view of the same
+run (Silver's `*_checked` views) are unaffected. A third Spark start-up per twin update is the
+cost. Databricks still runs every layer in one update.
+

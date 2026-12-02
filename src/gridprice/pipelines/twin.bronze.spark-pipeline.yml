@@ -1,5 +1,5 @@
-# The twin's counterpart of resources/gridprice.pipeline.yml, in two runs: this one loads Bronze,
-# then twin.silver.spark-pipeline.yml rebuilds Silver from it. Open-source Spark Declarative
+# The twin's counterpart of resources/gridprice.pipeline.yml, in three runs: this one loads Bronze,
+# then twin.silver.spark-pipeline.yml rebuilds Silver from it, and twin.gold.spark-pipeline.yml Gold. Open-source Spark Declarative
 # Pipelines (`spark-pipelines run --spec`) on Unity Catalog OSS. Same Bronze files, plus
 # customers, which COPY INTO loads on Databricks (ADR 0006).
 #

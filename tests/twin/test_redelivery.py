@@ -163,12 +163,12 @@ class Twin:
 def twin(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Twin]:
     uc("DELETE", f"catalogs/{CATALOG}?force=true")
     twin_uc.ensure("catalogs", {"name": CATALOG, "comment": "Re-delivery test (tests/twin)"})
-    for schema in ("bronze", "silver"):
+    for schema in ("bronze", "silver", "gold"):
         twin_uc.ensure("schemas", {"name": schema, "catalog_name": CATALOG, "comment": "test"})
 
     root = tmp_path_factory.mktemp("redelivery")
     # The twin's spec and pipeline files, pointed at this test's catalog, landing and checkpoints.
-    for folder in ("bronze", "bronze_twin", "silver"):
+    for folder in ("bronze", "bronze_twin", "silver", "gold"):
         shutil.copytree(PIPELINES / folder, root / "pipelines" / folder)
     for path in map(Path, PIPELINE_SPECS):
         spec = yaml.safe_load(path.read_text())
