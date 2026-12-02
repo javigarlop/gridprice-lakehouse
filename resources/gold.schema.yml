@@ -1,0 +1,6 @@
+resources:
+  schemas:
+    gold:
+      catalog_name: ${var.catalog}
+      name: gold
+      comment: Business facts built from Silver; cost per meter and 15-minute MTU

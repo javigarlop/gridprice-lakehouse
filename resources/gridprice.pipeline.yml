@@ -19,6 +19,8 @@ resources:
             include: ../src/gridprice/pipelines/bronze/**
         - glob:
             include: ../src/gridprice/pipelines/silver/**
+        - glob:
+            include: ../src/gridprice/pipelines/gold/**
       configuration:
         gridprice.platform: databricks
         gridprice.landing_path: /Volumes/${var.catalog}/landing/raw

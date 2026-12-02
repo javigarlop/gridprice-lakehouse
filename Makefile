@@ -103,7 +103,7 @@ twin-deliver: ## Copy landing/ into the twin's landing area; Dagster's landing_s
 	else echo "prices: nothing new"; fi
 	touch $(TWIN_PRICES_MARK)
 
-twin-pipeline: twin-up ## Run the pipeline (Bronze, Silver) on the twin now, without waiting for the sensor
+twin-pipeline: twin-up ## Run the pipeline (Bronze, Silver, Gold) on the twin now, without waiting for the sensor
 	$(TWIN) exec dagster-code dagster job execute -m gridprice_orchestration -j pipeline_job
 
 twin-logs: ## Follow the twin's logs (SERVICE=dagster-code for one service)

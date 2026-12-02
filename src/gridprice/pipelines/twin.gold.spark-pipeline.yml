@@ -1,0 +1,18 @@
+# Gold on the twin, run after twin.silver.spark-pipeline.yml has finished: the same Gold files as
+# resources/gridprice.pipeline.yml, reading Silver as finished tables of the catalog.
+#
+# Its own run, not part of Silver's: in one open-source spark-pipelines 4.2 run, Gold read the
+# Silver tables as they were after the refresh's TRUNCATE and before its WRITE, so it wrote
+# nothing (checked 2026-12-02, ADR 0008). Databricks orders them within one update.
+name: gridprice_gold
+catalog: gridprice_twin
+database: gold
+# Materialized views only, so no checkpoints; spark-pipelines needs a storage location all the
+# same.
+storage: file:///twin/warehouse/_pipelines/gridprice_gold
+configuration:
+  gridprice.platform: twin
+  spark.sql.sources.default: delta
+libraries:
+  - glob:
+      include: gold/**
