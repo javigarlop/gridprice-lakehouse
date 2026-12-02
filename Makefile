@@ -184,13 +184,16 @@ spike-datacontract-dev: ## Spike 4 on Databricks: HOST=<workspace host> WAREHOUS
 # the CLI at run time, so nothing is committed or stored. CMD= picks the dbt command (default
 # build: seeds, models and tests in dependency order).
 #
+# The host goes without https://: dbt-databricks adds the scheme itself (with it, its workspace
+# discovery probe went to https://https://..., 2026-12-02).
+#
 # SSL_CERT_FILE: certifi's CA bundle. The SQL connector verifies TLS with Python's default CA
 # store, and a python.org Python on macOS has none until "Install Certificates.command" is run
 # (CERTIFICATE_VERIFY_FAILED: self-signed certificate in certificate chain, 2026-12-02).
 DBT_CMD ?= build
 DBT_DATABRICKS = cd dbt && \
 	SSL_CERT_FILE="$$(uv run python -m certifi)" \
-	DBT_DATABRICKS_HOST="$$(databricks auth describe -p $(DATABRICKS_PROFILE) -o json | jq -r .details.host)" \
+	DBT_DATABRICKS_HOST="$$(databricks auth describe -p $(DATABRICKS_PROFILE) -o json | jq -r '.details.host | sub("^https://"; "")')" \
 	DBT_DATABRICKS_TOKEN="$$(databricks auth token -p $(DATABRICKS_PROFILE) | jq -r .access_token)" \
 	DBT_DATABRICKS_WAREHOUSE_ID="$$(databricks warehouses list -p $(DATABRICKS_PROFILE) -o json | jq -r '.[0].id')" \
 	uv run dbt
