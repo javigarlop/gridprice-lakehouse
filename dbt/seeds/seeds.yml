@@ -1,0 +1,14 @@
+version: 2
+
+seeds:
+  - name: known_price_gaps
+    description: >-
+      Zone-days ENTSO-E has no day-ahead prices for, for good. Gold keeps their dynamic-tariff
+      readings with a NULL cost (price_missing); the completeness test accepts them and no others.
+    columns:
+      - name: bidding_zone
+        data_tests: [not_null]
+      - name: delivery_date
+        data_tests: [not_null]
+      - name: reason
+        data_tests: [not_null]

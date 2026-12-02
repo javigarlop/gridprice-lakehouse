@@ -1,0 +1,32 @@
+# Connection profiles. No host, token or warehouse ID is committed: the Makefile reads them from
+# the Databricks CLI profile ($(DATABRICKS_PROFILE)) and passes them as environment variables.
+gridprice:
+  target: dev
+  outputs:
+    dev: &databricks
+      type: databricks
+      host: "{{ env_var('DBT_DATABRICKS_HOST') }}"
+      http_path: "/sql/1.0/warehouses/{{ env_var('DBT_DATABRICKS_WAREHOUSE_ID') }}"
+      # A short-lived OAuth access token from `databricks auth token`: the CLI's login is reused,
+      # so dbt needs no secret of its own.
+      token: "{{ env_var('DBT_DATABRICKS_TOKEN') }}"
+      catalog: gridprice_dev
+      schema: marts
+      threads: 4
+    prod:
+      <<: *databricks
+      catalog: gridprice_prod
+    # The twin: dbt-spark on a SparkSession in dbt's own process, configured by the image's
+    # spark-defaults.conf (Delta, Unity Catalog OSS, default catalog gridprice_twin). dbt-spark
+    # has two-part names only (schema.table), resolved in that default catalog.
+    twin:
+      type: spark
+      method: session
+      host: localhost # required by dbt-spark, unused by the session method
+      schema: marts
+      threads: 1
+      server_side_parameters:
+        # dbt-spark's session calls enableHiveSupport(), which starts a Derby Hive metastore in
+        # the working directory (read-only here). The twin's catalog is Unity Catalog OSS, so
+        # Hive isn't needed: these parameters are applied after it and switch it off again.
+        spark.sql.catalogImplementation: in-memory

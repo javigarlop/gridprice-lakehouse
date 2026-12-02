@@ -29,6 +29,8 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
     "databricks-connect~=18.2.0",
+    "dbt-core==1.12.7",
+    "dbt-databricks==1.13.1",
 ]
 
 [tool.ruff]
