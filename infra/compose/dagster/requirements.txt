@@ -22,3 +22,9 @@ chispa==0.12.0
 entsoe-py==1.0.0
 faker==40.63.0
 pandera==0.36.0
+
+# dbt on the twin (make dbt-twin; dbt/profiles.yml target twin): dbt-spark's session method uses
+# the image's pyspark, so no [session] extra (it would install a second pyspark). Same dbt-core as
+# pyproject.toml's dev group, where dbt-databricks runs the same project on Databricks.
+dbt-core==1.12.7
+dbt-spark==1.11.1

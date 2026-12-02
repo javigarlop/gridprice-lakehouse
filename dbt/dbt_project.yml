@@ -1,0 +1,32 @@
+# dbt project for the marts (PLAN.md Phase 3): the same models on both targets.
+#
+# - Databricks (targets dev, prod): dbt-databricks on the SQL warehouse, run with make dbt-dev or
+#   make dbt-prod (credentials from the Databricks CLI profile, see the Makefile).
+# - Twin (target twin): dbt-spark in the twin's Dagster image, on an in-process SparkSession with
+#   Unity Catalog OSS (make dbt-twin).
+#
+# Gold and Silver come from the pipeline (sources); dbt builds the marts on top of them.
+name: gridprice
+version: "0.1.0"
+profile: gridprice
+config-version: 2
+
+model-paths: [models]
+seed-paths: [seeds]
+test-paths: [tests]
+macro-paths: [macros]
+
+clean-targets: [target, dbt_packages]
+
+seeds:
+  gridprice:
+    +file_format: delta
+    known_price_gaps:
+      +column_types:
+        bidding_zone: string
+        delivery_date: date
+        reason: string
+
+models:
+  gridprice:
+    +file_format: delta

@@ -1,0 +1,20 @@
+version: 2
+
+# Tables the Lakeflow pipeline (Databricks) or spark-pipelines (twin) builds. dbt reads them and
+# never writes them. On Databricks the catalog is the target's; on the twin, dbt-spark's default.
+sources:
+  - name: silver
+    schema: silver
+    tables:
+      - name: readings
+        description: 15-minute readings, the newest delivery per meter and MTU that passes every rule
+      - name: prices
+        description: Day-ahead prices per bidding zone in 15-minute MTUs
+
+  - name: gold
+    schema: gold
+    tables:
+      - name: consumption_cost
+        description: >-
+          Energy cost of each 15-minute reading, one row per Silver reading; energy_cost_eur is
+          NULL when cost_status isn't ok (gridprice.gold.consumption_cost)

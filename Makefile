@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check dbt-dev dbt-prod dbt-twin fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -106,6 +106,14 @@ twin-deliver: ## Copy landing/ into the twin's landing area; Dagster's landing_s
 twin-pipeline: twin-up ## Run the pipeline (Bronze, Silver, Gold) on the twin now, without waiting for the sensor
 	$(TWIN) exec dagster-code dagster job execute -m gridprice_orchestration -j pipeline_job
 
+# dbt on the twin: dbt-spark in the Dagster image, on an in-process SparkSession (target twin).
+# The project is mounted read-only, so dbt writes its target/ and logs/ to /tmp.
+dbt-twin: twin-up ## Run dbt on the twin (CMD=build by default)
+	$(TWIN) run --rm --no-deps -w /opt/gridprice/dbt \
+		-v $(CURDIR)/dbt:/opt/gridprice/dbt:ro \
+		-e DBT_TARGET_PATH=/tmp/dbt/target -e DBT_LOG_PATH=/tmp/dbt/logs \
+		dagster-code dbt $(or $(CMD),$(DBT_CMD)) --profiles-dir . --target twin
+
 twin-logs: ## Follow the twin's logs (SERVICE=dagster-code for one service)
 	$(TWIN) logs -f $(SERVICE)
 
@@ -170,6 +178,28 @@ spike-datacontract-dev: ## Spike 4 on Databricks: HOST=<workspace host> WAREHOUS
 	DATACONTRACT_DATABRICKS_SERVER_HOSTNAME=$(HOST) \
 	DATACONTRACT_DATABRICKS_HTTP_PATH=/sql/1.0/warehouses/$(WAREHOUSE_ID) \
 	$(DATACONTRACT) test --server dev $(CONTRACT)
+
+# dbt on Databricks (PLAN.md Phase 3): dbt-databricks on the SQL warehouse, signed in with the
+# CLI profile's OAuth login. The host, a short-lived access token and the warehouse ID come from
+# the CLI at run time, so nothing is committed or stored. CMD= picks the dbt command (default
+# build: seeds, models and tests in dependency order).
+#
+# SSL_CERT_FILE: certifi's CA bundle. The SQL connector verifies TLS with Python's default CA
+# store, and a python.org Python on macOS has none until "Install Certificates.command" is run
+# (CERTIFICATE_VERIFY_FAILED: self-signed certificate in certificate chain, 2026-12-02).
+DBT_CMD ?= build
+DBT_DATABRICKS = cd dbt && \
+	SSL_CERT_FILE="$$(uv run python -m certifi)" \
+	DBT_DATABRICKS_HOST="$$(databricks auth describe -p $(DATABRICKS_PROFILE) -o json | jq -r .details.host)" \
+	DBT_DATABRICKS_TOKEN="$$(databricks auth token -p $(DATABRICKS_PROFILE) | jq -r .access_token)" \
+	DBT_DATABRICKS_WAREHOUSE_ID="$$(databricks warehouses list -p $(DATABRICKS_PROFILE) -o json | jq -r '.[0].id')" \
+	uv run dbt
+
+dbt-dev: ## Run dbt on Databricks dev (CMD=build by default; e.g. CMD=debug, CMD="test -s gold")
+	$(DBT_DATABRICKS) $(or $(CMD),$(DBT_CMD)) --profiles-dir . --target dev
+
+dbt-prod: ## Run dbt on Databricks prod (CMD=build by default)
+	$(DBT_DATABRICKS) $(or $(CMD),$(DBT_CMD)) --profiles-dir . --target prod
 
 catalogs: ## Create the dev and prod catalogs (once, before the first deploy)
 	infra/databricks/run-sql.sh infra/databricks/catalogs.sql

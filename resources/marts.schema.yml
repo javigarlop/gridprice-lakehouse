@@ -1,0 +1,6 @@
+resources:
+  schemas:
+    marts:
+      catalog_name: ${var.catalog}
+      name: marts
+      comment: dbt marts and seeds built on Gold (dbt/); the analyst-facing layer
