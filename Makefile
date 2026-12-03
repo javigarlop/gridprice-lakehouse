@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity roles rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -246,6 +246,12 @@ ci-identity: ## Create the gridprice-ci service principal that GitHub Actions si
 
 roles: ## Create the engineer, analyst and auditor service principals (governance roles)
 	infra/databricks/roles.sh
+
+role-profile: ## Save a CLI profile that signs in as a role (ROLE=analyst|engineer|auditor; 7-day secret)
+	infra/databricks/role-profile.sh $(ROLE)
+
+sql-as: ## Run SQL as a role (ROLE=analyst SQL='SELECT ...'); needs make role-profile first
+	DATABRICKS_PROFILE=gridprice-$(ROLE) infra/databricks/query.sh "$(SQL)"
 
 rotate-ci-secret: ## New OAuth secret for gridprice-ci, stored as GitHub secrets (run on purpose)
 	infra/databricks/rotate-ci-secret.sh

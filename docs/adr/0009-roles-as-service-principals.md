@@ -34,6 +34,24 @@ A service principal made in the same workspace does work: `gridprice-ci` (ADR 00
 `make ci-identity`) holds `READ_VOLUME` and `WRITE_VOLUME` on `gridprice_prod.landing.raw`, and
 `USE CATALOG` on `gridprice_prod`.
 
+### Queries as the analyst (2026-12-03, dev)
+
+`make role-profile ROLE=analyst` gives the principal a 7-day OAuth secret in a local CLI profile;
+`make sql-as ROLE=analyst SQL=...` runs SQL as it.
+
+| Query | Result |
+|---|---|
+| Any query, before `make roles` granted SQL access | `This API is disabled for users without the databricks-sql-access or workspace-consume entitlements` |
+| `current_user()`, `session_user()` | `4c62cca1-…` both: the application ID, not the display name |
+| `is_account_group_member('users')` / `is_member('users')` | `false` / `true`: no account groups; workspace groups are visible to `is_member` only |
+| Bill mart, before any data grant | `INSUFFICIENT_PERMISSIONS`: no `USE CATALOG` on `gridprice_dev` |
+| Bill mart, after `USE CATALOG` + bundle grant `USE_SCHEMA, SELECT` on `marts` | 2 months × 2,000 bills |
+| Gold | `INSUFFICIENT_PERMISSIONS`: no `USE SCHEMA` on `gridprice_dev.gold` |
+| PII vault | `INSUFFICIENT_PERMISSIONS`: no `USE SCHEMA` on `gridprice_dev.pii` |
+
+So a new principal sees nothing, the catalog grant alone shows nothing, and each schema is
+opened on purpose. Error messages name the principal by display name, `current_user()` by ID.
+
 ## Options
 
 | | Workspace groups | Service principals, one per role | Grants to the one human user |
@@ -50,9 +68,9 @@ A service principal made in the same workspace does work: `gridprice-ci` (ADR 00
   once, safe to re-run.
 - Grants, masks and row filters name the principal by its **application ID** (a UUID), as
   `gridprice-ci`'s grants do; the display name isn't a UC principal name.
-- Mask and row-filter functions test membership with `is_account_group_member()` where a group
-  would be used. For a service principal they compare `current_user()` with the application ID
-  instead. Which of the two works is checked in the masks step.
+- Mask and row-filter functions can't use `is_account_group_member()`: there are no account
+  groups. They identify the caller by `current_user()`, which returns the principal's
+  **application ID** (checked below), looked up in a role table rather than hard-coded UUIDs.
 - The `governance-auditor` agent tests each role by signing in as its principal (OAuth
   machine-to-machine, a secret per role kept in the local CLI profile, never committed).
 - On the twin, roles stay UC OSS users, as planned (ADR 0004).
@@ -63,8 +81,11 @@ A service principal made in the same workspace does work: `gridprice-ci` (ADR 00
   people and principals as members; only the principal names in `governance/databricks/` change.
 - The application IDs differ per workspace, so the governance SQL takes them as parameters,
   not literals.
-- Three more OAuth secrets to rotate if they're created; they're needed only to run the
-  role-isolation tests.
+- Each role needs the `databricks-sql-access` entitlement and `CAN_USE` on the warehouse
+  before it can run any SQL; `make roles` grants both, with `USE CATALOG` on both catalogs
+  (the catalogs are outside the bundle). Schema grants live in the bundle.
+- Role secrets are short-lived (7 days, `make role-profile`) and stay in `~/.databrickscfg`;
+  they're needed only to run the role-isolation tests.
 - The spike group was deleted after the test.
 
 ## References

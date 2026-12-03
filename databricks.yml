@@ -24,6 +24,10 @@ variables:
     description: Application ID of the gridprice-ci service principal (make ci-identity)
     lookup:
       service_principal: gridprice-ci
+  analyst_principal:
+    description: Application ID of the gridprice-analyst role (make roles, ADR 0009)
+    lookup:
+      service_principal: gridprice-analyst
 
 targets:
   # Not `mode: development`: that mode prefixes schema names with the developer's

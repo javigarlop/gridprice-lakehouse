@@ -4,3 +4,8 @@ resources:
       catalog_name: ${var.catalog}
       name: marts
       comment: dbt marts and seeds built on Gold (dbt/); the analyst-facing layer
+      # The analyst reads the marts and nothing else (USE CATALOG comes from make roles).
+      # SELECT on the schema covers every table dbt builds in it, today's and future ones.
+      grants:
+        - principal: ${var.analyst_principal}
+          privileges: [USE_SCHEMA, SELECT]
