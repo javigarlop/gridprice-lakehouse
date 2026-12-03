@@ -1,0 +1,123 @@
+# 0011: GDPR erasure on Databricks: a triggered job that deletes, purges and verifies
+
+- **Status:** Accepted
+- **Date:** 2026-12-03 (Phase 4)
+
+## Context
+
+A customer can ask to be erased (GDPR Art. 17). PLAN.md §4 sets the steps: delete the vault row,
+delete their rows downstream, `REORG … APPLY (PURGE)`, `VACUUM` after a documented retention
+window, clean the landing files, write an audit row, then prove they can't be found.
+
+Where one customer's data lives on Databricks (checked on dev, 2026-12-03):
+
+| Where | Kind | What it allows |
+|---|---|---|
+| `pii.customer_vault` | Delta table, masked (ADR 0010) | `DELETE`, `REORG`, time travel |
+| `bronze.customers` | Delta table (COPY INTO) | Same |
+| `bronze.meters`, `bronze.readings` | Streaming tables, Change Data Feed on | `DELETE`, `REORG` and time travel all work |
+| Silver (6) and Gold | Pipeline materialized views | **No `DELETE`** ("expects a table but … is a view"), **no time travel** (`UNSUPPORTED_FEATURE.TIME_TRAVEL`) |
+| `marts.monthly_bill`, `marts_elementary.test_result_rows` | dbt tables | `DELETE` |
+| Landing Volume | One Parquet file per day per dataset, each holding everyone | Rewrite only |
+
+Readings carry a meter ID, not a customer ID; a customer who moved has more than one meter.
+
+## Decisions
+
+Made with the project owner on 2026-12-03:
+
+- **Delete everything**, bills included. A real retailer must keep invoices for years (tax law;
+  Art. 17(3)(b) allows it) and would keep bills tied to an ID whose vault row is gone; here, an
+  erased person must be found nowhere, which a test can prove.
+- **The source honours erasures.** The synthetic generator delivers all 2,000 customers every
+  day, so it must stop delivering an erased one, as a CRM told about the erasure would
+  (Art. 19). Done in a follow-up PR; until then, don't erase on prod.
+- **A table update trigger** on `pii.erasure_requests` starts the job; an `INSERT` is the request
+  (`make erasure-request`).
+
+## Design
+
+`gridprice-erasure-<env>` (`resources/erasure.job.yml`, `gridprice.jobs.erasure`):
+
+1. **`erase`**: add the customers to `pii.erased_customers` *first*, so a vault refresh running
+   at the same time skips them. Find every meter they had (Bronze, Silver and earlier audit rows).
+   `DELETE` from the 6 tables written outside the pipeline; `REORG TABLE … APPLY (PURGE)` where
+   rows were deleted, because a `DELETE` only writes a deletion vector and leaves the data in the
+   files. Rewrite each landing file that holds them (`gridprice.erasure.landing`).
+2. **`recompute`**: a pipeline update; the Silver and Gold MVs lose the person. Up to 3 retries,
+   10 minutes apart, because the ingest job may be running an update.
+3. **`verify`**: count their rows in all 13 tables and every landing file. All zero writes
+   `verified`; anything left writes `failed` and fails the task. A request stays pending until
+   verified, so the next run tries again.
+
+`pii.erasure_audit` is append-only: one row per request and step, with the rows deleted or
+found per location. It keeps the `customer_id`, the minimum needed to show the erasure was
+done (Art. 5(2)). The auditor reads it through the grant on `pii` (ADR 0009).
+
+## Verified (2026-12-03, dev)
+
+`C000002` (ES, one meter `ES-000002-0`), run `107918147926333`, started by the trigger
+(`TABLE`); one run handled both requests for the customer (see the first finding).
+
+| Location | `erase` deleted | `verify` found |
+|---|---|---|
+| `pii.customer_vault` | 1 | 0 |
+| `bronze.customers` / landing customers files | 31 / 31 (one snapshot a day) | 0 / 0 |
+| `bronze.meters` / landing meters files | 31 / 31 | 0 / 0 |
+| `bronze.readings` / landing readings files | 2,991 / 2,991 | 0 / 0 |
+| `marts.monthly_bill` | 2 | 0 |
+| Elementary samples | 0 | 0 |
+| Silver ×6, Gold (recomputed) | — | 0 each |
+
+Silver readings went from 5,948,969 to 5,945,995 (−2,974: the 2,991 Bronze rows minus
+duplicates and quarantined rows), and Gold still equals Silver. The vault's history ends
+`MERGE`, `DELETE`, `REORG`.
+
+| Step | Duration |
+|---|---|
+| Request → run start (trigger) | 1 min 55 s |
+| `erase` | 121 s |
+| `recompute` (pipeline update, first attempt) | 142 s |
+| `verify` | 57 s |
+| **Request → `verified`** | **7.2 min** |
+
+**Not finished yet:** `bronze.readings VERSION AS OF 2` still returns the 2,991 readings. Time
+travel reaches the person until `VACUUM`, which is the second step below.
+
+## Findings
+
+- **A change right after the job is created can be missed.** The first request was committed
+  15 s after `bundle deploy` created the job (job 20:02:32, insert 20:02:47) and started no run;
+  a second request 3.5 minutes later started one within 2 minutes. Probably the trigger's first
+  check took the table as it was as its starting point (not documented). Since a request stays
+  pending until verified, the run handled both. After a first deploy, wait a few minutes before
+  the first request.
+- **A table update trigger needs its table first.** `bundle deploy` failed with `The table
+  'gridprice_dev.pii.erasure_requests' does not exist. Please create a table in Unity Catalog and
+  grant SELECT privilege to <owner>` (400). `make erasure-tables ENV=…` creates both tables once,
+  before the job's first deploy; the ingest job's governance task runs the same SQL on every run,
+  so a dropped table comes back.
+- Landing files are rewritten on local disk and copied over the original: Auto Loader has no
+  file filter here, so a temporary file in the Volume would be loaded. An overwrite doesn't start
+  the ingest job and isn't reloaded (ADR 0001; `cloudFiles.allowOverwrites` is off; COPY INTO
+  skips loaded paths).
+
+## Consequences
+
+- **Erasure finishes in two steps.** Right away, the person is gone from every current table and
+  file. Their data stays in old table versions (time travel, Change Data Feed files, the MVs'
+  backing tables) until `VACUUM` removes files older than the retention window, 7 days by
+  default; predictive optimization runs `VACUUM` on its own. That is well inside GDPR's one month.
+  A follow-up checks that time travel can no longer reach them, and measures that duration too.
+- Until the generator honours erasures, the next prod delivery brings the person back:
+  test on dev only.
+- Query history keeps the erasure job's SQL, which names the customer and meter IDs. Without the
+  vault row, those IDs no longer point to a person.
+- The twin needs its own erasure flow (Dagster); it comes later.
+
+## References
+
+- [Table update triggers](https://docs.databricks.com/aws/en/jobs/trigger-table-update)
+- [REORG TABLE](https://docs.databricks.com/aws/en/sql/language-manual/delta-reorg-table)
+- [GDPR and CCPA compliance with Delta Lake](https://docs.databricks.com/aws/en/security/privacy/gdpr-delta)
+- [ADR 0010: column masks on the vault](0010-column-masks-on-the-vault.md)

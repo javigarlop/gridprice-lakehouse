@@ -1,0 +1,45 @@
+# GDPR erasure (PLAN.md §4, ADR 0011): an INSERT into pii.erasure_requests starts this job
+# (make erasure-request). The job writes to erased_customers and erasure_audit, never to the
+# requests table, so it can't trigger itself. Like the ingest job, it unpauses its own trigger
+# on dev (the dev preset pauses every trigger).
+resources:
+  jobs:
+    erasure:
+      name: gridprice-erasure-${bundle.target}
+      trigger:
+        pause_status: UNPAUSED
+        table_update:
+          table_names:
+            - ${var.catalog}.pii.erasure_requests
+          condition: ANY_UPDATED
+          # Requests entered together start one run, which handles all of them.
+          wait_after_last_change_seconds: 60
+          min_time_between_triggers_seconds: 60
+      max_concurrent_runs: 1
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+      tasks:
+        - task_key: erase
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gridprice/jobs/erasure.py
+            parameters: ["--catalog", "${var.catalog}", "--step", "erase"]
+        # Silver and Gold are materialized views: they lose the person when the pipeline
+        # recomputes them from the cleaned Bronze tables. A pipeline runs one update at a time,
+        # so if the ingest job's update is running, this one fails; retry until it's done.
+        - task_key: recompute
+          depends_on:
+            - task_key: erase
+          max_retries: 3
+          min_retry_interval_millis: 600000
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.gridprice.id}
+        - task_key: verify
+          depends_on:
+            - task_key: recompute
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gridprice/jobs/erasure.py
+            parameters: ["--catalog", "${var.catalog}", "--step", "verify"]

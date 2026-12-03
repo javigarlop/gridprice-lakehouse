@@ -82,5 +82,9 @@ def test_main_applies_the_repo_sql_with_both_arguments(monkeypatch: pytest.Monke
     monkeypatch.setattr("sys.argv", argv)
     governance.main()
     run = [call.args[0] for call in spark.sql.call_args_list]
-    assert run[0].startswith("CREATE TABLE IF NOT EXISTS gridprice_prod.governance.role_members")
+    assert any(
+        statement.startswith("CREATE TABLE IF NOT EXISTS gridprice_prod.governance.role_members")
+        for statement in run
+    )
+    assert any("gridprice_prod.pii.erasure_requests" in statement for statement in run)
     assert any(f"('{ENGINEER}', 'engineer')" in statement for statement in run)
