@@ -1,0 +1,79 @@
+version: 2
+
+models:
+  - name: monthly_bill
+    description: >-
+      Monthly bill per customer: Gold's energy cost plus the standing charge, prorated per day by
+      the tariff valid that day. Only days with readings are billed, so the first and last month
+      are partial (days_billed). is_complete is false when some readings have no cost.
+    config:
+      materialized: table
+      # dbt checks the columns and types below before it writes the table, and fails the run
+      # (not a test, the build itself) when the SQL returns anything else.
+      contract:
+        enforced: true
+      # Not-null is a data test, not a contract constraint: dbt-spark adds constraints with
+      # ALTER COLUMN ... SET NOT NULL after creating the table, which open-source Delta 4.4.1
+      # refuses (Cannot change nullable column to non-nullable). Databricks allows it, but a
+      # data test gives both targets the same check.
+    columns:
+      - name: customer_id
+        data_type: string
+        data_tests: [not_null]
+      - name: billing_month
+        description: First day of the calendar month, local time
+        data_type: date
+        data_tests: [not_null]
+      - name: days_billed
+        description: Days in the month with a contract and readings in the lakehouse
+        data_type: int
+      - name: readings
+        data_type: bigint
+      - name: readings_without_cost
+        description: Readings whose cost_status in Gold isn't ok; their energy isn't priced
+        data_type: bigint
+      - name: consumption_kwh
+        data_type: double
+      - name: kwh_without_cost
+        data_type: double
+      - name: energy_cost_eur
+        data_type: decimal(12,2)
+      - name: standing_charge_eur
+        data_type: decimal(12,2)
+      - name: total_eur
+        description: energy_cost_eur + standing_charge_eur
+        data_type: decimal(12,2)
+      - name: is_complete
+        description: Every reading in the month has a cost
+        data_type: boolean
+
+unit_tests:
+  # Runs the model's SQL on the rows below instead of the real sources: no warehouse data needed,
+  # only the warehouse (or the twin's Spark) to execute it.
+  - name: monthly_bill_prorates_standing_charge_and_flags_missing_costs
+    description: >-
+      C1 switches tariff on 2026-11-02, so November's standing charge is split between T1 (1 day
+      of 30 EUR/month) and T2 (1 day of 60 EUR/month). One of C1's readings has no price, so the
+      bill is incomplete. C2 has a contract but no reading: billed the standing charge only.
+    model: monthly_bill
+    given:
+      - input: source('gold', 'consumption_cost')
+        rows:
+          - {customer_id: C1, local_date: 2026-11-01, consumption_kwh: 1.5, energy_cost_eur: 0.30, cost_status: ok}
+          - {customer_id: C1, local_date: 2026-11-02, consumption_kwh: 2.0, energy_cost_eur: null, cost_status: price_missing}
+          - {customer_id: null, local_date: 2026-11-02, consumption_kwh: 9.0, energy_cost_eur: null, cost_status: meter_unknown}
+      - input: source('silver', 'customers')
+        rows:
+          - {customer_id: C1, tariff_id: T1, valid_from: 2026-01-01, valid_to: 2026-11-02}
+          - {customer_id: C1, tariff_id: T2, valid_from: 2026-11-02, valid_to: null}
+          - {customer_id: C2, tariff_id: T1, valid_from: 2026-01-01, valid_to: null}
+      - input: source('silver', 'tariffs')
+        rows:
+          - {tariff_id: T1, standing_charge_eur_month: 30.0, valid_from: 2026-01-01, valid_to: null}
+          - {tariff_id: T2, standing_charge_eur_month: 60.0, valid_from: 2026-01-01, valid_to: null}
+    expect:
+      rows:
+        # 30/30 + 60/30 = 3.00
+        - {customer_id: C1, billing_month: 2026-11-01, days_billed: 2, readings: 2, readings_without_cost: 1, consumption_kwh: 3.5, kwh_without_cost: 2.0, energy_cost_eur: 0.30, standing_charge_eur: 3.00, total_eur: 3.30, is_complete: false}
+        # 2 × 30/30 = 2.00
+        - {customer_id: C2, billing_month: 2026-11-01, days_billed: 2, readings: 0, readings_without_cost: 0, consumption_kwh: 0.0, kwh_without_cost: 0.0, energy_cost_eur: 0.00, standing_charge_eur: 2.00, total_eur: 2.00, is_complete: true}
