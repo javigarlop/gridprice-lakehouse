@@ -6,3 +6,8 @@ resources:
       comment: >-
         The PII vault and the erasure list (gridprice.pii). The only PII outside Bronze;
         masks, tags and grants are in governance/databricks/
+      # The auditor reads the vault and the erasure records here, and nothing else
+      # (USE CATALOG comes from make roles). The engineer reads it through its catalog grant.
+      grants:
+        - principal: ${var.auditor_principal}
+          privileges: [USE_SCHEMA, SELECT]
