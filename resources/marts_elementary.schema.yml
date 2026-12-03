@@ -1,0 +1,6 @@
+resources:
+  schemas:
+    marts_elementary:
+      catalog_name: ${var.catalog}
+      name: marts_elementary
+      comment: Elementary's dbt run and test results (dbt/packages.yml), read by the edr report
