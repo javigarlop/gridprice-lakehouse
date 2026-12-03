@@ -52,6 +52,27 @@ A service principal made in the same workspace does work: `gridprice-ci` (ADR 00
 So a new principal sees nothing, the catalog grant alone shows nothing, and each schema is
 opened on purpose. Error messages name the principal by display name, `current_user()` by ID.
 
+### Queries as the engineer and the auditor (2026-12-03, dev)
+
+The engineer holds `USE SCHEMA, SELECT, READ VOLUME` on each **catalog** (`make roles`), so it
+inherits read access to every schema, table and volume, future ones included. The auditor holds
+`USE_SCHEMA, SELECT` on the `pii` **schema** (bundle grant). Neither can write.
+
+| Role | Query | Result |
+|---|---|---|
+| engineer | PII vault | 2,000 rows (prod: 2,000 too) |
+| engineer | Gold / bill mart | 5,948,969 / 4,000 rows |
+| engineer | `LIST` the landing Volume | Lists `raw/` |
+| engineer | `CREATE TABLE` in `marts` | `PERMISSION_DENIED`: no `CREATE TABLE` on `gridprice_dev.marts` |
+| auditor | PII vault / erasure list | 2,000 / 0 rows |
+| auditor | Bill mart / Gold | `INSUFFICIENT_PERMISSIONS`: no `USE SCHEMA` on `marts` / `gold` |
+| auditor | `CREATE TABLE` in `pii` | `PERMISSION_DENIED`: no `CREATE TABLE` on `gridprice_dev.pii` |
+
+`SHOW GRANTS ON SCHEMA gridprice_dev.pii` lists the engineer's catalog grants as well, with
+object type `CATALOG`: inherited grants show on every child object. A bundle owns the whole
+grant list of a schema it manages, so a grant on `pii` made by hand would be removed on the
+next deploy. Grants made on the catalog are not affected, because the bundle doesn't manage the catalog.
+
 ## Options
 
 | | Workspace groups | Service principals, one per role | Grants to the one human user |

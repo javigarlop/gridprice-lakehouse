@@ -11,7 +11,10 @@
 # entitlement and CAN_USE; without them every SQL call fails before any UC grant is checked).
 # Each role also gets USE CATALOG on both catalogs, which shows nothing on its own: the
 # catalogs are outside the bundle (make catalogs), so this grant can't live there. The schema
-# and table grants live in the bundle and governance/databricks/.
+# and table grants live in the bundle and governance/databricks/. The engineer, who sees
+# everything, gets read privileges on the whole catalog instead; they are inherited by every
+# schema, table and volume in it, future ones included. Read-only: data changes go through
+# the bundle and the jobs.
 set -euo pipefail
 
 profile=${DATABRICKS_PROFILE:-gridprice}
@@ -49,5 +52,8 @@ for role in engineer analyst auditor; do
   echo "  $name: $app_id (databricks-sql-access, CAN_USE on warehouse $warehouse)"
   infra/databricks/run-sql.sh <(for catalog in gridprice_dev gridprice_prod; do
     echo "GRANT USE CATALOG ON CATALOG $catalog TO \`$app_id\`;"
+    if [[ $role == engineer ]]; then
+      echo "GRANT USE SCHEMA, SELECT, READ VOLUME ON CATALOG $catalog TO \`$app_id\`;"
+    fi
   done)
 done
