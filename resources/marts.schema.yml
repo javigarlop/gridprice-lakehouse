@@ -4,3 +4,7 @@ resources:
       catalog_name: ${var.catalog}
       name: marts
       comment: dbt marts and seeds built on Gold (dbt/); the analyst-facing layer
+    marts_elementary:
+      catalog_name: ${var.catalog}
+      name: marts_elementary
+      comment: Elementary's dbt run and test results (dbt/packages.yml), read by the edr report

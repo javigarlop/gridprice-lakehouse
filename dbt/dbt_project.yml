@@ -30,3 +30,15 @@ seeds:
 models:
   gridprice:
     +file_format: delta
+  # Elementary's results tables, in their own schema next to the marts: dbt names it
+  # <target schema>_elementary, so marts_elementary (on Databricks the bundle owns it).
+  #
+  # Databricks only (2026-12-03). On the twin, dbt-spark on Unity Catalog OSS 0.7 fails two ways:
+  # UC OSS can't CREATE OR REPLACE VIEW ("Replacing a view is not supported yet"), and
+  # Elementary's incremental artifact tables use a temp table without a schema, which a UC
+  # catalog refuses ("UC table identifier must be one of <schema>.<table> ..."). Disabled, its
+  # hooks do nothing, so the twin's build is unchanged.
+  elementary:
+    +enabled: "{{ target.type == 'databricks' }}"
+    +schema: elementary
+    +file_format: delta

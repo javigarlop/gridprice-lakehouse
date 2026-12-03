@@ -22,3 +22,34 @@ sources:
         description: >-
           Energy cost of each 15-minute reading, one row per Silver reading; energy_cost_eur is
           NULL when cost_status isn't ok (gridprice.gold.consumption_cost)
+        # Single-table tests, so Elementary counts Gold as monitored: it attaches a test to a
+        # table only when the test reads that table alone (the singular tests in tests/ read two).
+        columns:
+          - name: meter_id
+            data_tests: [not_null]
+          - name: mtu_start_utc
+            data_tests: [not_null]
+          - name: cost_status
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values: [ok, meter_unknown, no_contract, tariff_unknown, price_missing]
+        data_tests:
+          # Elementary's anomaly tests learn each day's normal from the history it keeps in
+          # marts_elementary and flag outliers. Databricks only, like the package (see
+          # dbt_project.yml). Warnings: a new day of data can be partial, and dev isn't
+          # delivered daily, so a drop there is real but expected.
+          - elementary.volume_anomalies:
+              arguments:
+                timestamp_column: mtu_start_utc
+                time_bucket: {period: day, count: 1}
+              config:
+                severity: warn
+                enabled: "{{ target.type == 'databricks' }}"
+          - elementary.freshness_anomalies:
+              arguments:
+                timestamp_column: mtu_start_utc
+              config:
+                severity: warn
+                enabled: "{{ target.type == 'databricks' }}"
