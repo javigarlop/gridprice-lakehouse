@@ -75,6 +75,19 @@ The fallback (the workflow runs `databricks bundle run ingest` after the upload)
 - The dev job also runs on manual test uploads to the dev Volume, which costs a short serverless
   pipeline update each time.
 
+## Update (2026-12-03): watch `raw/`, not `raw/prices/`
+
+The synthetic deliveries (tariffs, customers, meters, readings) land next to `prices/`, outside
+the watched path, so a delivery was loaded only by the next price upload. On 2026-12-03 the
+readings delivered at 08:01 UTC waited, because the 2026-12-02 price fetch had failed. The job
+now watches `raw/`, so every delivery starts it.
+
+- About 15 new files a day: up to 9 price files per scheduled fetch (3 zones, 3 days, each in a
+  new `run=` folder) and 6 synthetic ones (a re-delivered day overwrites its file, which neither
+  adds a file nor starts a run). The 10,000-file limit is about 2 years away; the earlier answer
+  still applies (archive loaded files or turn on file events).
+- Several uploads close together still start one run (`wait_after_last_change_seconds: 60`).
+
 ## References
 
 - [Trigger jobs when new files arrive](https://docs.databricks.com/aws/en/jobs/file-arrival-triggers)

@@ -2,6 +2,12 @@ name: Fetch prices
 
 # Day-ahead prices for tomorrow are published around 12:45 CET; fetch after that.
 # Free Edition has limited outbound internet, so the fetch runs here, not on Databricks.
+#
+# Scheduled runs fetch yesterday, today and tomorrow (market time), not only tomorrow: GitHub
+# runs schedules late, and the day is taken at run time. The 2026-12-01 run started on 12-02 at
+# 11:56 UTC, fetched 12-03 (too early for NL and DE_LU) and never fetched 12-02. Each fetch goes
+# to its own run=<UTC time>/ folder and Silver keeps the newest per zone and day, so fetching a
+# day again is harmless. A zone-day ENTSO-E never publishes fails the runs for 3 days in a row.
 on:
   schedule:
     - cron: "30 13 * * *"
@@ -37,7 +43,13 @@ jobs:
           ENTSOE_API_KEY: ${{ secrets.ENTSOE_API_KEY }}
           DATE: ${{ inputs.date }}
           DAYS: ${{ inputs.days || '1' }}
-        run: uv run python -m gridprice.ingestion.entsoe ${DATE:+--date "$DATE"} --days "$DAYS"
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
+        run: |
+          if [ "$SCHEDULED" = true ]; then
+            DATE="$(TZ=Europe/Brussels date -d yesterday +%F)"
+            DAYS=3
+          fi
+          uv run python -m gridprice.ingestion.entsoe ${DATE:+--date "$DATE"} --days "$DAYS"
       # The steps below also run when the fetch failed, as long as it wrote files: if ENTSO-E had
       # no prices for some zone-day, the fetch exits 1 after writing the others. Those still get
       # uploaded, and the run still shows as failed.
