@@ -72,3 +72,8 @@ targets:
           grants:
             - principal: ${var.ci_principal}
               privileges: [READ_VOLUME, WRITE_VOLUME]
+        # The delivery reads the erased list before it generates (ADR 0011), and only reads.
+        control:
+          grants:
+            - principal: ${var.ci_principal}
+              privileges: [READ_VOLUME]

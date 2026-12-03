@@ -53,6 +53,8 @@ def _spark(pending: list[Row], *, deleted: int = 3, found: int = 0) -> MagicMock
     """A session whose queries answer like the erasure tables would."""
     spark = MagicMock()
     spark.catalog.tableExists.return_value = True
+    erased = [Row(customer_id="C000001"), *[Row(customer_id=r.customer_id) for r in pending]]
+    spark.table.return_value.select.return_value.collect.return_value = erased
 
     def sql(statement: str) -> MagicMock:
         result = MagicMock()
@@ -98,6 +100,11 @@ def test_erase_lists_the_customer_first_then_deletes_and_purges_then_audits(
     assert "REORG TABLE gridprice_dev.pii.customer_vault APPLY (PURGE)" in run
     assert not any("silver." in s and s.startswith("DELETE") for s in run)
     no_landing.erase.assert_called_once_with(Path("/Volumes/x"), ["C000002"], ["ES-000002-0"])
+    # The whole erased list, published before the landing files are cleaned.
+    control = Path("/Volumes/control/erased_customers.txt")
+    no_landing.publish_erased.assert_called_once_with(control, ["C000001", "C000002"])
+    calls = [name for name, *_ in no_landing.mock_calls]
+    assert calls.index("publish_erased") < calls.index("erase")
     rows = spark.createDataFrame.call_args.args[0]
     assert rows[0][:3] == ("r1", "C000002", "erased")
     assert rows[0][4]["landing/customers"] == 31
@@ -111,13 +118,18 @@ def test_erase_skips_purge_when_nothing_was_deleted() -> None:
     assert not any(s.startswith("REORG") for s in _statements(spark))
 
 
-@pytest.mark.usefixtures("no_landing")
-def test_erase_and_verify_do_nothing_without_pending_requests() -> None:
+def test_without_pending_requests_erase_only_republishes_and_verify_does_nothing(
+    no_landing: MagicMock,
+) -> None:
     for step in (erasure.erase, erasure.verify):
         spark = _spark([])
-        step(spark, "gridprice_dev", Path("/Volumes/x"))
+        step(spark, "gridprice_dev", Path("/Volumes/gridprice_dev/landing/raw"))
         assert len(_statements(spark)) == 1
         spark.createDataFrame.assert_not_called()
+    no_landing.erase.assert_not_called()
+    no_landing.publish_erased.assert_called_once_with(
+        Path("/Volumes/gridprice_dev/landing/control/erased_customers.txt"), ["C000001"]
+    )
 
 
 @pytest.mark.usefixtures("no_landing")

@@ -72,3 +72,9 @@ def erase(root: Path, customers: Iterable[str], meters: Iterable[str]) -> dict[s
             remove_rows(file, column, ids) for file in _files(root, dataset, pattern)
         )
     return removed
+
+
+def publish_erased(path: Path, customers: Iterable[str]) -> None:
+    """Write the erased customer IDs, one per line, for the synthetic delivery to leave out."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{customer}\n" for customer in sorted(customers)))
