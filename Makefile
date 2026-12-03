@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check dbt-dev dbt-prod dbt-twin fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check dbt-dev dbt-prod dbt-twin contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -203,6 +203,25 @@ dbt-dev: ## Run dbt on Databricks dev (CMD=build by default; e.g. CMD=debug, CMD
 
 dbt-prod: ## Run dbt on Databricks prod (CMD=build by default)
 	$(DBT_DATABRICKS) $(or $(CMD),$(DBT_CMD)) --profiles-dir . --target prod
+
+# ODCS contracts (contracts/, PLAN.md Phase 3; ADR 0005). On Databricks, datacontract runs
+# through the SQL warehouse, signed in with the CLI profile; host and warehouse come from the CLI.
+# On the twin, through the twin's Spark session (contracts/test_twin.py). C= tests one contract.
+DC_DATABRICKS = SSL_CERT_FILE="$$(uv run python -m certifi)" \
+	DATACONTRACT_DATABRICKS_PROFILE=$(DATABRICKS_PROFILE) \
+	DATACONTRACT_DATABRICKS_SERVER_HOSTNAME="$$(databricks auth describe -p $(DATABRICKS_PROFILE) -o json | jq -r '.details.host | sub("^https://"; "")')" \
+	DATACONTRACT_DATABRICKS_HTTP_PATH="/sql/1.0/warehouses/$$(databricks warehouses list -p $(DATABRICKS_PROFILE) -o json | jq -r '.[0].id')"
+CONTRACTS = $(or $(C),$(wildcard contracts/*.odcs.yaml))
+
+contracts-twin: twin-up ## Test the ODCS contracts on the twin (C=<file> for one)
+	$(TWIN) run --rm --no-deps -w /tmp -v $(CURDIR)/contracts:/opt/gridprice/contracts:ro \
+		dagster-code python /opt/gridprice/contracts/test_twin.py $(addprefix /opt/gridprice/,$(C))
+
+contracts-dev: ## Test the ODCS contracts on Databricks dev (C=<file> for one)
+	@for c in $(CONTRACTS); do $(DC_DATABRICKS) $(DATACONTRACT) test --server dev $$c || exit 1; done
+
+contracts-prod: ## Test the ODCS contracts on Databricks prod (C=<file> for one)
+	@for c in $(CONTRACTS); do $(DC_DATABRICKS) $(DATACONTRACT) test --server prod $$c || exit 1; done
 
 catalogs: ## Create the dev and prod catalogs (once, before the first deploy)
 	infra/databricks/run-sql.sh infra/databricks/catalogs.sql

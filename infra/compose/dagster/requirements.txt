@@ -28,3 +28,8 @@ pandera==0.36.0
 # pyproject.toml's dev group, where dbt-databricks runs the same project on Databricks.
 dbt-core==1.12.7
 dbt-spark==1.11.1
+
+# ODCS contract tests on the twin (make contracts-twin; ADR 0005): datacontract as a library on
+# the image's Spark session. [dataframe] adds the ibis pyspark backend, not a second pyspark. Same
+# version as the Makefile's DATACONTRACT, which tests the same contracts on Databricks.
+datacontract-cli[dataframe]==1.2.11

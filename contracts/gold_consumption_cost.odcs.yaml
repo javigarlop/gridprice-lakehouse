@@ -1,0 +1,121 @@
+# ODCS contract for Gold consumption cost (PLAN.md Phase 3), tested with `datacontract test`:
+# make contracts-twin, make contracts-dev, make contracts-prod.
+#
+# Types are logical only (no physicalType): each platform names the same type differently, and
+# logical types are checked by category (ADR 0005). Every column the table has is declared.
+apiVersion: v3.1.0
+kind: DataContract
+id: gridprice-gold-consumption-cost
+name: Gold consumption cost
+version: 1.0.0
+status: active
+description:
+  purpose: >-
+    The energy cost of every 15-minute smart-meter reading, one row per Silver reading. A reading
+    whose cost can't be computed keeps a NULL cost and says why in cost_status, so Gold's kWh add
+    up to Silver's. The monthly standing charge isn't here (see marts.monthly_bill).
+  usage: Input of the billing mart; cost per customer, tariff and MTU.
+
+servers:
+  # The twin isn't Databricks: type databricks is how datacontract runs on a Spark session, here
+  # the twin's own, which reads the table through Unity Catalog OSS (ADR 0005).
+  - server: twin
+    type: databricks
+    catalog: gridprice_twin
+    schema: gold
+  # Databricks, through a SQL warehouse. The host and warehouse come from the CLI profile at run
+  # time (Makefile), so they aren't committed.
+  - server: dev
+    type: databricks
+    catalog: gridprice_dev
+    schema: gold
+  - server: prod
+    type: databricks
+    catalog: gridprice_prod
+    schema: gold
+
+schema:
+  - name: consumption_cost
+    physicalName: consumption_cost
+    logicalType: object
+    description: One row per meter and 15-minute MTU (gridprice.gold.consumption_cost).
+    properties:
+      - name: meter_id
+        logicalType: string
+        required: true
+      - name: customer_id
+        description: NULL when cost_status is meter_unknown.
+        logicalType: string
+      - name: bidding_zone
+        logicalType: string
+        required: true
+      - name: tariff_id
+        description: The contract version valid on local_date; NULL without one.
+        logicalType: string
+      - name: tariff_type
+        description: FIXED or DYNAMIC; NULL when the tariff is unknown.
+        logicalType: string
+      - name: mtu_start_utc
+        logicalType: timestamp
+        required: true
+      - name: mtu_start_local
+        description: Wall-clock time in the bidding zone's time zone (TIMESTAMP_NTZ).
+        logicalType: timestamp
+        required: true
+      - name: local_date
+        description: The day the contract and tariff versions are matched on.
+        logicalType: date
+        required: true
+      - name: mtu_minutes
+        logicalType: integer
+        required: true
+        logicalTypeOptions:
+          minimum: 15
+          maximum: 15
+      - name: consumption_kwh
+        logicalType: number
+        required: true
+      - name: price_eur_mwh
+        description: Day-ahead price; only for DYNAMIC tariffs. Can be negative.
+        logicalType: number
+      - name: unit_price_eur_kwh
+        description: NULL when cost_status isn't ok. Can be negative.
+        logicalType: number
+      - name: energy_cost_eur
+        description: consumption_kwh × unit_price_eur_kwh; NULL when cost_status isn't ok.
+        logicalType: number
+      - name: cost_status
+        logicalType: string
+        required: true
+    quality:
+      - type: sql
+        description: Gold is not empty.
+        query: SELECT COUNT(*) FROM consumption_cost
+        mustBeGreaterThan: 0
+      - type: sql
+        description: One row per meter and MTU.
+        query: >-
+          SELECT COUNT(*) FROM (
+            SELECT meter_id, mtu_start_utc FROM consumption_cost
+            GROUP BY meter_id, mtu_start_utc HAVING COUNT(*) > 1
+          ) AS duplicates
+        mustBe: 0
+      - type: sql
+        description: cost_status is one of the five known values.
+        query: >-
+          SELECT COUNT(*) FROM consumption_cost
+          WHERE cost_status NOT IN
+            ('ok', 'meter_unknown', 'no_contract', 'tariff_unknown', 'price_missing')
+        mustBe: 0
+      - type: sql
+        description: A reading has a cost exactly when cost_status is ok.
+        query: >-
+          SELECT COUNT(*) FROM consumption_cost
+          WHERE (cost_status = 'ok') <> (energy_cost_eur IS NOT NULL)
+        mustBe: 0
+      - type: sql
+        description: Only DYNAMIC tariffs can miss a price.
+        query: >-
+          SELECT COUNT(*) FROM consumption_cost
+          WHERE cost_status = 'price_missing' AND tariff_type <> 'DYNAMIC'
+        mustBe: 0

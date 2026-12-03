@@ -1,0 +1,120 @@
+# ODCS contract for the monthly bill mart (PLAN.md Phase 3), tested with `datacontract test`:
+# make contracts-twin, make contracts-dev, make contracts-prod.
+#
+# dbt's enforced contract (dbt/models/marts/monthly_bill.yml) guards the build: names and exact
+# types, before the table is written. This contract is the consumer's promise, tested on the
+# table afterwards: logical types, required columns and the rules a bill must keep.
+apiVersion: v3.1.0
+kind: DataContract
+id: gridprice-marts-monthly-bill
+name: Monthly bill
+version: 1.0.0
+status: active
+description:
+  purpose: >-
+    One bill per customer and local calendar month: Gold's energy cost plus the standing
+    charge, prorated per day by the tariff valid that day. Only days with readings are billed,
+    so the first and last month are partial (days_billed).
+  usage: Billing and cost analysis per customer and month.
+  limitations: >-
+    A bill with is_complete = false has readings without a cost (for example the NL and DE_LU
+    price gap on 2026-11-21); its energy cost covers the priced readings only.
+
+servers:
+  # The twin isn't Databricks: type databricks is how datacontract runs on a Spark session, here
+  # the twin's own, which reads the table through Unity Catalog OSS (ADR 0005).
+  - server: twin
+    type: databricks
+    catalog: gridprice_twin
+    schema: marts
+  - server: dev
+    type: databricks
+    catalog: gridprice_dev
+    schema: marts
+  - server: prod
+    type: databricks
+    catalog: gridprice_prod
+    schema: marts
+
+schema:
+  - name: monthly_bill
+    physicalName: monthly_bill
+    logicalType: object
+    description: One row per customer and month (dbt model monthly_bill).
+    properties:
+      - name: customer_id
+        logicalType: string
+        required: true
+      - name: billing_month
+        description: First day of the calendar month, local time.
+        logicalType: date
+        required: true
+      - name: days_billed
+        description: Days with a contract and readings in the lakehouse.
+        logicalType: integer
+        required: true
+        logicalTypeOptions:
+          minimum: 0
+          maximum: 31
+      - name: readings
+        logicalType: integer
+        required: true
+        logicalTypeOptions:
+          minimum: 0
+      - name: readings_without_cost
+        logicalType: integer
+        required: true
+        logicalTypeOptions:
+          minimum: 0
+      - name: consumption_kwh
+        logicalType: number
+        required: true
+      - name: kwh_without_cost
+        logicalType: number
+        required: true
+      - name: energy_cost_eur
+        description: Rounded to cents. Can be negative (negative dynamic prices).
+        logicalType: number
+        required: true
+      - name: standing_charge_eur
+        description: Rounded to cents.
+        logicalType: number
+        required: true
+        logicalTypeOptions:
+          minimum: 0
+      - name: total_eur
+        logicalType: number
+        required: true
+      - name: is_complete
+        description: Every reading in the month has a cost.
+        logicalType: boolean
+        required: true
+    quality:
+      - type: sql
+        description: The mart is not empty.
+        query: SELECT COUNT(*) FROM monthly_bill
+        mustBeGreaterThan: 0
+      - type: sql
+        description: One bill per customer and month.
+        query: >-
+          SELECT COUNT(*) FROM (
+            SELECT customer_id, billing_month FROM monthly_bill
+            GROUP BY customer_id, billing_month HAVING COUNT(*) > 1
+          ) AS duplicates
+        mustBe: 0
+      - type: sql
+        description: A bill adds up.
+        query: >-
+          SELECT COUNT(*) FROM monthly_bill
+          WHERE total_eur <> energy_cost_eur + standing_charge_eur
+        mustBe: 0
+      - type: sql
+        description: is_complete says whether any reading has no cost.
+        query: >-
+          SELECT COUNT(*) FROM monthly_bill
+          WHERE is_complete <> (readings_without_cost = 0)
+        mustBe: 0
+      - type: sql
+        description: billing_month is the first day of a month.
+        query: SELECT COUNT(*) FROM monthly_bill WHERE day(billing_month) <> 1
+        mustBe: 0
