@@ -1,0 +1,9 @@
+resources:
+  schemas:
+    governance:
+      catalog_name: ${var.catalog}
+      name: governance
+      comment: >-
+        Role membership and the mask and row-filter functions (governance/databricks/, applied
+        by the ingest job's governance task). No role is granted here: masks and filters run
+        with their owner's rights, so callers never read it.

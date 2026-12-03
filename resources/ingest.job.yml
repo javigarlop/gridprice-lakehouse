@@ -46,6 +46,17 @@ resources:
           spark_python_task:
             python_file: ../src/gridprice/jobs/pii_vault.py
             parameters: ["--catalog", "${var.catalog}"]
+        # Column masks and PII tags on the vault, and who sees PII (governance/databricks/,
+        # ADR 0010). Every run, so a rebuilt vault is masked again; re-applying changes
+        # nothing. ALL_DONE: even when pii_vault fails, the vault from the last run exists.
+        - task_key: governance
+          depends_on:
+            - task_key: pii_vault
+          run_if: ALL_DONE
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gridprice/jobs/governance.py
+            parameters: ["--catalog", "${var.catalog}", "--engineer", "${var.engineer_principal}"]
         # ALL_DONE: the pipeline runs even if COPY INTO fails, so prices and readings
         # still load; Silver customers then use the previous snapshot.
         - task_key: bronze
