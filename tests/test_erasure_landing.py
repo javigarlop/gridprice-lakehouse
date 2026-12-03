@@ -84,3 +84,11 @@ def test_erasing_again_removes_nothing(root: Path) -> None:
 
 def test_a_customer_without_meters_leaves_readings_alone(root: Path) -> None:
     assert landing.erase(root, ["C000001"], [])["landing/readings"] == 0
+
+
+def test_publish_erased_writes_one_sorted_id_per_line(tmp_path: Path) -> None:
+    path = tmp_path / "control" / "erased_customers.txt"
+    landing.publish_erased(path, ["C000009", "C000002"])
+    assert path.read_text() == "C000002\nC000009\n"
+    landing.publish_erased(path, [])
+    assert path.read_text() == ""

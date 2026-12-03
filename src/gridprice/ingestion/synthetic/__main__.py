@@ -7,6 +7,10 @@ For each delivery day D:
 
 Folders aren't Hive-style, as in the prices fetch (gridprice.ingestion.entsoe): the zone and
 day are columns too. Rerunning a day rewrites the same files with the same content.
+
+``--erased FILE`` (one customer ID per line) leaves those customers out: no snapshot rows, meters
+or readings, as a CRM would after a GDPR erasure (ADR 0011). They are removed after the day is
+generated, so every other customer's data is exactly what it would have been.
 """
 
 from __future__ import annotations
@@ -43,8 +47,26 @@ def write(
     return path
 
 
-def generate_day(population: Population, readings: Readings, day: date, out: Path) -> list[Path]:
+def read_erased(path: Path) -> frozenset[str]:
+    """Customer IDs in ``path``, one per line; blank lines and # comments are ignored."""
+    lines = (line.split("#", 1)[0].strip() for line in path.read_text().splitlines())
+    return frozenset(line for line in lines if line)
+
+
+def generate_day(
+    population: Population,
+    readings: Readings,
+    day: date,
+    out: Path,
+    erased: frozenset[str] = frozenset(),
+) -> list[Path]:
     customers, meters = population.on(day)
+    # Every meter they ever had: the day's meters include removed ones (removed_on set).
+    erased_meters = meters.loc[meters["customer_id"].isin(erased), "meter_id"]
+    customers = customers[~customers["customer_id"].isin(erased)]
+    meters = meters[~meters["customer_id"].isin(erased)]
+    delivered = readings.delivery(day)
+    delivered = delivered[~delivered["meter_id"].isin(erased_meters)]
     paths = [
         write(tariffs_on(population.seed, day), out / "tariffs" / f"{day}.parquet",
               schemas.TARIFFS, schemas.TARIFFS_CHECK),
@@ -53,18 +75,26 @@ def generate_day(population: Population, readings: Readings, day: date, out: Pat
         write(meters.assign(snapshot_date=day), out / "meters" / f"{day}.parquet",
               schemas.METERS, schemas.METERS_CHECK),
     ]  # fmt: skip
-    for zone, rows in readings.delivery(day).groupby("bidding_zone", sort=True):
+    for zone, rows in delivered.groupby("bidding_zone", sort=True):
         path = out / "readings" / str(zone) / f"{day}.parquet"
         paths.append(write(rows, path, schemas.READINGS, schemas.READINGS_CHECK))
     return paths
 
 
-def run(days: Sequence[date], customers: int, seed: int, out: Path) -> list[Path]:
+def run(
+    days: Sequence[date],
+    customers: int,
+    seed: int,
+    out: Path,
+    erased: frozenset[str] = frozenset(),
+) -> list[Path]:
     population = Population(seed, customers)
     readings = Readings(population)
     paths = []
+    if erased:
+        log.info("leaving out %d erased customer(s)", len(erased))
     for day in days:
-        written = generate_day(population, readings, day, out)
+        written = generate_day(population, readings, day, out, erased)
         log.info("delivery %s: %d files", day, len(written))
         paths.extend(written)
     return paths
@@ -84,6 +114,9 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--customers", type=int, default=DEFAULT_CUSTOMERS)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--out", type=Path, default=Path("landing"), help="landing root")
+    parser.add_argument(
+        "--erased", type=Path, default=None, help="file of erased customer IDs to leave out"
+    )
     return parser.parse_args(argv)
 
 
@@ -94,7 +127,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     days = [last - timedelta(days=offset) for offset in reversed(range(args.days))]
     if days[0] <= EPOCH:
         raise SystemExit(f"the first delivery day is {EPOCH + timedelta(days=1)}")
-    run(days, args.customers, args.seed, args.out)
+    erased = read_erased(args.erased) if args.erased else frozenset()
+    run(days, args.customers, args.seed, args.out, erased)
     return 0
 
 

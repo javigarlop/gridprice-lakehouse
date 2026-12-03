@@ -203,3 +203,36 @@ def test_cli_writes_the_landing_layout_and_reruns_identically(tmp_path: Path) ->
     pd.testing.assert_frame_equal(
         first, pd.read_parquet(tmp_path / "readings" / "NL" / "2026-11-21.parquet")
     )
+
+
+def test_erased_customers_are_left_out_and_everyone_else_is_unchanged(tmp_path: Path) -> None:
+    # A customer who moved, so they have an old and a new meter, and a second one.
+    _, meters = Population(SEED, 300).on(date(2026, 11, 21))
+    mover = meters.loc[meters["removed_on"].notna(), "customer_id"].iloc[0]
+    erased = {mover, "C000002"}
+    their_meters = set(meters.loc[meters["customer_id"].isin(erased), "meter_id"])
+    assert len(their_meters) >= 3
+    erased_file = tmp_path / "erased.txt"
+    erased_file.write_text(f"# erased by the erasure job\n{mover}\n\nC000002\n")
+    common = ["--date", "2026-11-21", "--days", "2", "--customers", "300"]
+    cli.main([*common, "--out", str(tmp_path / "all")])
+    cli.main([*common, "--out", str(tmp_path / "without"), "--erased", str(erased_file)])
+
+    for full in sorted((tmp_path / "all").rglob("*.parquet")):
+        frame = pd.read_parquet(full)
+        left = pd.read_parquet(tmp_path / "without" / full.relative_to(tmp_path / "all"))
+        if "customer_id" in frame:
+            gone = frame["customer_id"].isin(erased)
+        elif "meter_id" in frame:
+            gone = frame["meter_id"].isin(their_meters)
+        else:  # tariffs
+            gone = pd.Series(False, index=frame.index)
+        pd.testing.assert_frame_equal(left, frame[~gone].reset_index(drop=True))
+        if full.parent.name in {"customers", "meters"}:
+            assert gone.any()
+
+
+def test_read_erased_ignores_blank_lines_and_comments(tmp_path: Path) -> None:
+    path = tmp_path / "erased.txt"
+    path.write_text("C000001\n\n  C000002  # moved away\n# C000003\n")
+    assert cli.read_erased(path) == {"C000001", "C000002"}

@@ -1,0 +1,10 @@
+resources:
+  volumes:
+    control:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.landing.name}
+      name: control
+      volume_type: MANAGED
+      comment: >-
+        Files that steer the synthetic delivery: erased_customers.txt, written by the erasure
+        job, read before every delivery (ADR 0011). Outside raw/, so writes start no ingest run.

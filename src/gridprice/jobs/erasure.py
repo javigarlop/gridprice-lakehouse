@@ -6,7 +6,9 @@ A row in ``pii.erasure_requests`` starts the erasure job (a table update trigger
    running at the same time can't bring them back. Then ``DELETE`` their rows from the vault,
    Bronze, the bill mart and Elementary's row samples, and ``REORG TABLE … APPLY (PURGE)``,
    because a ``DELETE`` only marks rows in a deletion vector and the data stays in the files.
-   Then rewrite the landing files that hold them.
+   Then rewrite the landing files that hold them. Every run, even with nothing pending, it
+   also publishes the whole erased list to ``<landing>/control/erased_customers.txt``, which
+   the synthetic delivery reads so it stops delivering those customers.
 2. A pipeline update recomputes Silver and Gold from the cleaned Bronze tables.
 3. ``--step verify``: count the customer's rows in every table and landing file. All zero
    writes a ``verified`` audit row; anything left writes ``failed`` and fails the task, and the
@@ -98,16 +100,12 @@ def audit(spark: SparkSession, catalog: str, rows: list[tuple[object, ...]]) -> 
     """)  # noqa: S608 - catalog is checked by the caller
 
 
-def erase(spark: SparkSession, catalog: str, landing_root: Path) -> None:
-    catalog = _catalog(catalog)
-    requests = pending(spark, catalog, erased=False)
-    if not requests:
-        print("No pending erasure requests")
-        return
-    customers = checked_ids(r.customer_id for r in requests)
-    print(f"Erasing {len(customers)} customer(s) for {len(requests)} request(s)")
+def control_file(landing_root: Path) -> Path:
+    """The erased list for the delivery: <landing>/control/, outside raw/ (no trigger)."""
+    return landing_root.parent / "control" / "erased_customers.txt"
 
-    # First, so that the vault refresh (gridprice.pii.vault) skips them from now on.
+
+def _list_erased(spark: SparkSession, catalog: str, customers: Sequence[str]) -> None:
     spark.sql(f"""
         MERGE INTO {catalog}.pii.erased_customers AS t
         USING (
@@ -120,6 +118,25 @@ def erase(spark: SparkSession, catalog: str, landing_root: Path) -> None:
         WHEN NOT MATCHED THEN INSERT (customer_id, requested_at, erased_at)
             VALUES (s.customer_id, s.requested_at, current_timestamp())
     """)  # noqa: S608 - catalog and IDs are checked
+
+
+def erase(spark: SparkSession, catalog: str, landing_root: Path) -> None:
+    catalog = _catalog(catalog)
+    requests = pending(spark, catalog, erased=False)
+    customers = checked_ids(r.customer_id for r in requests)
+    if requests:
+        print(f"Erasing {len(customers)} customer(s) for {len(requests)} request(s)")
+        # First, so that the vault refresh (gridprice.pii.vault) skips them from now on.
+        _list_erased(spark, catalog, customers)
+    # Then tell the source, before the landing files are cleaned: the next delivery leaves
+    # them out. The whole list every time, so a lost or stale file is fixed by any run.
+    listed = spark.table(f"{catalog}.pii.erased_customers").select("customer_id").collect()
+    erased = checked_ids(row.customer_id for row in listed)
+    landing.publish_erased(control_file(landing_root), erased)
+    print(f"Published {len(erased)} erased customer(s) to {control_file(landing_root)}")
+    if not requests:
+        print("No pending erasure requests")
+        return
     meters = meters_of(spark, catalog, customers)
 
     counts: dict[str, int] = {}

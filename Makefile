@@ -52,14 +52,11 @@ fetch-prices: ## Fetch day-ahead prices into landing/ (DATE=YYYY-MM-DD, default 
 generate: ## Generate synthetic tariffs, customers, meters and readings into landing/ (DATE=, DAYS=)
 	uv run python -m gridprice.ingestion.synthetic $(if $(DATE),--date $(DATE)) $(if $(DAYS),--days $(DAYS))
 
-# Prod gets the same files from GitHub Actions (.github/workflows/generate-synthetic.yml).
 SYNTHETIC_DATASETS := tariffs customers meters readings
-upload-synthetic-dev: generate ## Generate (DATE=, DAYS=) and upload everything in landing/ to the dev Volume
-	for dataset in $(SYNTHETIC_DATASETS); do \
-		target=dbfs:/Volumes/gridprice_dev/landing/raw/$$dataset; \
-		databricks fs mkdirs $$target -p $(DATABRICKS_PROFILE) && \
-		databricks fs cp -r --overwrite landing/$$dataset $$target -p $(DATABRICKS_PROFILE) || exit 1; \
-	done
+
+# Prod gets the same delivery from GitHub Actions (.github/workflows/generate-synthetic.yml).
+upload-synthetic-dev: ## Deliver synthetic days (DATE=, DAYS=) to the dev Volume, without erased customers
+	infra/databricks/deliver-synthetic.sh dev $(if $(DATE),--date $(DATE)) $(if $(DAYS),--days $(DAYS))
 
 audit: ## Check dependencies for known vulnerabilities and the repo for secrets
 	uv export --format requirements-txt --no-emit-project --no-dev -q | uvx pip-audit -r /dev/stdin --disable-pip --require-hashes
