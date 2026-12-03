@@ -1,0 +1,18 @@
+version: 2
+
+# Descriptions of the singular tests in this folder, shown by dbt docs and the Elementary report.
+data_tests:
+  - name: costs_missing_only_on_known_price_gaps
+    description: >-
+      Completeness of Gold: every reading has a cost, except dynamic-tariff readings on a zone-day
+      listed in the seed known_price_gaps (ENTSO-E never published those prices). One failing row
+      per zone, day and cost_status. An error on prod; a warning on dev and the twin, which only
+      have prices for the days uploaded by hand.
+  - name: gold_keeps_every_reading
+    description: >-
+      Gold has exactly one row per Silver reading: none dropped by a join, none duplicated by an
+      overlap in the customer or tariff SCD2 histories. Fails when the two counts differ.
+  - name: monthly_bill_one_row_per_customer_month
+    description: >-
+      The bill's grain: one row per customer and month. A duplicate would mean an SCD2 overlap
+      counted a standing charge twice.

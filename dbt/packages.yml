@@ -1,0 +1,6 @@
+# Elementary (PLAN.md Phase 3): its models keep every dbt run's model and test results in tables
+# (schema marts_elementary), uploaded by an on-run-end hook; the edr CLI builds the HTML report
+# from them (make elementary-report). Pair the version with the Makefile's ELEMENTARY CLI.
+packages:
+  - package: elementary-data/elementary
+    version: 0.26.1

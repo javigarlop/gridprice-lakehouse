@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check dbt-dev dbt-prod dbt-twin contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -108,7 +108,12 @@ twin-pipeline: twin-up ## Run the pipeline (Bronze, Silver, Gold) on the twin no
 
 # dbt on the twin: dbt-spark in the Dagster image, on an in-process SparkSession (target twin).
 # The project is mounted read-only, so dbt writes its target/ and logs/ to /tmp.
-dbt-twin: twin-up ## Run dbt on the twin (CMD=build by default)
+# Packages (dbt/packages.yml, pinned in package-lock.yml) install on the laptop into dbt/dbt_packages,
+# which the twin's container sees through its read-only mount.
+dbt-deps: ## Install the dbt packages (Elementary)
+	cd dbt && uv run dbt deps
+
+dbt-twin: twin-up dbt-deps ## Run dbt on the twin (CMD=build by default)
 	$(TWIN) run --rm --no-deps -w /opt/gridprice/dbt \
 		-v $(CURDIR)/dbt:/opt/gridprice/dbt:ro \
 		-e DBT_TARGET_PATH=/tmp/dbt/target -e DBT_LOG_PATH=/tmp/dbt/logs \
@@ -191,18 +196,28 @@ spike-datacontract-dev: ## Spike 4 on Databricks: HOST=<workspace host> WAREHOUS
 # store, and a python.org Python on macOS has none until "Install Certificates.command" is run
 # (CERTIFICATE_VERIFY_FAILED: self-signed certificate in certificate chain, 2026-12-02).
 DBT_CMD ?= build
-DBT_DATABRICKS = cd dbt && \
-	SSL_CERT_FILE="$$(uv run python -m certifi)" \
+DBT_DATABRICKS_ENV = SSL_CERT_FILE="$$(uv run python -m certifi)" \
 	DBT_DATABRICKS_HOST="$$(databricks auth describe -p $(DATABRICKS_PROFILE) -o json | jq -r '.details.host | sub("^https://"; "")')" \
 	DBT_DATABRICKS_TOKEN="$$(databricks auth token -p $(DATABRICKS_PROFILE) | jq -r .access_token)" \
-	DBT_DATABRICKS_WAREHOUSE_ID="$$(databricks warehouses list -p $(DATABRICKS_PROFILE) -o json | jq -r '.[0].id')" \
-	uv run dbt
+	DBT_DATABRICKS_WAREHOUSE_ID="$$(databricks warehouses list -p $(DATABRICKS_PROFILE) -o json | jq -r '.[0].id')"
+DBT_DATABRICKS = cd dbt && $(DBT_DATABRICKS_ENV) uv run dbt
 
-dbt-dev: ## Run dbt on Databricks dev (CMD=build by default; e.g. CMD=debug, CMD="test -s gold")
+dbt-dev: dbt-deps ## Run dbt on Databricks dev (CMD=build by default; e.g. CMD=debug, CMD="test -s gold")
 	$(DBT_DATABRICKS) $(or $(CMD),$(DBT_CMD)) --profiles-dir . --target dev
 
-dbt-prod: ## Run dbt on Databricks prod (CMD=build by default)
+dbt-prod: dbt-deps ## Run dbt on Databricks prod (CMD=build by default)
 	$(DBT_DATABRICKS) $(or $(CMD),$(DBT_CMD)) --profiles-dir . --target prod
+
+# Elementary report: edr reads the results Elementary's package stored in marts_elementary (on
+# every dbt run on that target) and writes one HTML file. Its own environment, since it brings
+# its own dbt-databricks; same version as the package in dbt/packages.yml.
+ELEMENTARY := uvx --python 3.12 --from 'elementary-data[databricks]==0.26.2' edr
+
+elementary-report: ## Build the Elementary report from Databricks (ENV=dev or prod) into dbt/target/elementary
+	mkdir -p dbt/target/elementary
+	cd dbt && $(DBT_DATABRICKS_ENV) \
+		$(ELEMENTARY) report --profiles-dir . --project-dir . --profile-target $(or $(ENV),dev) \
+		--file-path target/elementary/report-$(or $(ENV),dev).html
 
 # ODCS contracts (contracts/, PLAN.md Phase 3; ADR 0005). On Databricks, datacontract runs
 # through the SQL warehouse, signed in with the CLI profile; host and warehouse come from the CLI.
