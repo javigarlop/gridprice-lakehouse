@@ -31,7 +31,7 @@ Made with the project owner on 2026-12-03:
   erased person must be found nowhere, which a test can prove.
 - **The source honours erasures.** The synthetic generator delivers all 2,000 customers every
   day, so it must stop delivering an erased one, as a CRM told about the erasure would
-  (Art. 19). Done in a follow-up PR; until then, don't erase on prod.
+  (Art. 19). See "The source stops delivering" below.
 - **A table update trigger** on `pii.erasure_requests` starts the job; an `INSERT` is the request
   (`make erasure-request`).
 
@@ -40,7 +40,7 @@ Made with the project owner on 2026-12-03:
 `gridprice-erasure-<env>` (`resources/erasure.job.yml`, `gridprice.jobs.erasure`):
 
 1. **`erase`**: add the customers to `pii.erased_customers` *first*, so a vault refresh running
-   at the same time skips them. Find every meter they had (Bronze, Silver and earlier audit rows).
+   at the same time skips them. Publish the whole erased list (below). Find every meter they had (Bronze, Silver and earlier audit rows).
    `DELETE` from the 6 tables written outside the pipeline; `REORG TABLE … APPLY (PURGE)` where
    rows were deleted, because a `DELETE` only writes a deletion vector and leaves the data in the
    files. Rewrite each landing file that holds them (`gridprice.erasure.landing`).
@@ -53,6 +53,19 @@ Made with the project owner on 2026-12-03:
 `pii.erasure_audit` is append-only: one row per request and step, with the rows deleted or
 found per location. It keeps the `customer_id`, the minimum needed to show the erasure was
 done (Art. 5(2)). The auditor reads it through the grant on `pii` (ADR 0009).
+
+### The source stops delivering
+
+Every `erase` run, even with nothing pending, writes every ID in `pii.erased_customers` to
+`/Volumes/<catalog>/landing/control/erased_customers.txt`. The `control` Volume is outside
+`raw/`, so writing to it starts no ingest run; on prod, `gridprice-ci` may only read it.
+
+`infra/databricks/deliver-synthetic.sh` is the one delivery path, used by the Generate synthetic
+data workflow (prod) and `make upload-synthetic-dev`. It downloads the list (a missing file means
+no one was erased; any other error stops the delivery), runs the generator with `--erased`, and
+generates into a fresh folder, so a local `landing/` with older files can't be uploaded. The
+generator removes the erased customers, every meter they had and its readings *after*
+generating the day, so everyone else's data is byte-for-byte what it would have been (unit test).
 
 ## Verified (2026-12-03, dev)
 
@@ -80,6 +93,12 @@ duplicates and quarantined rows), and Gold still equals Silver. The vault's hist
 | `recompute` (pipeline update, first attempt) | 142 s |
 | `verify` | 57 s |
 | **Request → `verified`** | **7.2 min** |
+
+**A new delivery after the erasure** (`make upload-synthetic-dev DAYS=1`, 2026-12-03, a new
+day): the published list held `C000002`; the delivered files had 1,999 customers and no row for
+them in customers, meters or readings. The ingest run it started (`FILE_ARRIVAL`, all tasks
+succeeded) loaded 1,999 customers for 12-03 into Bronze, Silver has 1,999 current customers, Gold
+reaches 12-02, and `C000002` has 0 rows in Bronze, the vault, Silver and Gold.
 
 **Not finished yet:** `bronze.readings VERSION AS OF 2` still returns the 2,991 readings. Time
 travel reaches the person until `VACUUM`, which is the second step below.
@@ -109,8 +128,9 @@ travel reaches the person until `VACUUM`, which is the second step below.
   backing tables) until `VACUUM` removes files older than the retention window, 7 days by
   default; predictive optimization runs `VACUUM` on its own. That is well inside GDPR's one month.
   A follow-up checks that time travel can no longer reach them, and measures that duration too.
-- Until the generator honours erasures, the next prod delivery brings the person back:
-  test on dev only.
+- The delivery honours erasures from the next run after `erase`. A delivery already running when
+  the list changes can still bring the person back; `verify` then fails and the next request
+  run cleans up again.
 - Query history keeps the erasure job's SQL, which names the customer and meter IDs. Without the
   vault row, those IDs no longer point to a person.
 - The twin needs its own erasure flow (Dagster); it comes later.
