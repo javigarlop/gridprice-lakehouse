@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as erasure-tables erasure-request erasure-audit rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -252,6 +252,22 @@ role-profile: ## Save a CLI profile that signs in as a role (ROLE=analyst|engine
 
 sql-as: ## Run SQL as a role (ROLE=analyst SQL='SELECT ...'); needs make role-profile first
 	DATABRICKS_PROFILE=gridprice-$(ROLE) infra/databricks/query.sh "$(SQL)"
+
+erasure-tables: ## Create the erasure request and audit tables (ENV=dev|prod); once, before the erasure job's first deploy
+	@echo "$(ENV)" | grep -Eqx 'dev|prod' || { echo "usage: make erasure-tables ENV=dev|prod" >&2; exit 2; }
+	@# The job's table update trigger can't be created on a missing table (ADR 0011). The ingest
+	@# job's governance task runs the same SQL on every run, so a dropped table comes back.
+	sql=$$(mktemp) && sed 's/$${catalog}/gridprice_$(ENV)/g' governance/databricks/erasure.sql > "$$sql" && \
+		infra/databricks/run-sql.sh "$$sql"; status=$$?; rm -f "$$sql"; exit $$status
+
+erasure-request: ## Ask to erase a customer (ENV=dev|prod CUSTOMER=C000123); starts the erasure job
+	@echo "$(ENV)" | grep -Eqx 'dev|prod' || { echo "usage: make erasure-request ENV=dev|prod CUSTOMER=C000123" >&2; exit 2; }
+	@echo "$(CUSTOMER)" | grep -Eqx 'C[0-9]{6}' || { echo "CUSTOMER must look like C000123" >&2; exit 2; }
+	infra/databricks/query.sh "INSERT INTO gridprice_$(ENV).pii.erasure_requests SELECT uuid(), '$(CUSTOMER)', current_timestamp(), current_user()"
+
+erasure-audit: ## Show the erasure requests and their audit trail (ENV=dev|prod)
+	@echo "$(ENV)" | grep -Eqx 'dev|prod' || { echo "usage: make erasure-audit ENV=dev|prod" >&2; exit 2; }
+	infra/databricks/query.sh "SELECT r.customer_id, r.requested_at, a.step, a.at, round((unix_timestamp(a.at) - unix_timestamp(r.requested_at)) / 60, 1) AS minutes, a.row_counts FROM gridprice_$(ENV).pii.erasure_requests r LEFT JOIN gridprice_$(ENV).pii.erasure_audit a USING (request_id) ORDER BY r.requested_at, a.at"
 
 rotate-ci-secret: ## New OAuth secret for gridprice-ci, stored as GitHub secrets (run on purpose)
 	infra/databricks/rotate-ci-secret.sh

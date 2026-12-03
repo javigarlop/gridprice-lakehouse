@@ -64,6 +64,12 @@ strict = true
 module = ["entsoe.*", "pandas.*", "pyspark.*", "yaml.*"]
 ignore_missing_imports = true
 
+# pyarrow.compute builds its functions at runtime, so its partial type hints miss them.
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]
+follow_imports = "skip"
+follow_untyped_imports = true
+
 # Pipeline definitions use pyspark's decorators, which are untyped until pyspark is installed.
 [[tool.mypy.overrides]]
 module = ["gridprice.pipelines.*"]
