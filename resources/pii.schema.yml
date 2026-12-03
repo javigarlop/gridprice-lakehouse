@@ -1,0 +1,8 @@
+resources:
+  schemas:
+    pii:
+      catalog_name: ${var.catalog}
+      name: pii
+      comment: >-
+        The PII vault and the erasure list (gridprice.pii). The only PII outside Bronze;
+        masks, tags and grants are in governance/databricks/
