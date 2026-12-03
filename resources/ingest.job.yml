@@ -35,6 +35,17 @@ resources:
           spark_python_task:
             python_file: ../src/gridprice/jobs/bronze_customers.py
             parameters: ["--catalog", "${var.catalog}"]
+        # The PII vault: the newest personal data per customer, from the same snapshot.
+        # A normal Delta table written with MERGE, not a pipeline view, so the erasure job
+        # can delete from it (gridprice.pii.vault). Runs next to the pipeline, which never
+        # reads it; skipped when COPY INTO fails, so the vault keeps the previous day.
+        - task_key: pii_vault
+          depends_on:
+            - task_key: bronze_customers
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gridprice/jobs/pii_vault.py
+            parameters: ["--catalog", "${var.catalog}"]
         # ALL_DONE: the pipeline runs even if COPY INTO fails, so prices and readings
         # still load; Silver customers then use the previous snapshot.
         - task_key: bronze
