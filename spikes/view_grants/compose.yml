@@ -10,7 +10,7 @@ services:
       # No volume for etc/db: every --force-recreate starts with an empty catalog and new keys.
       - ../../.twin/warehouse:/twin/warehouse
       - ../../spikes/view_grants/server.properties:/home/unitycatalog/etc/conf/server.properties:ro
-      - ../../spikes/view_grants/Mint.java:/opt/spike/Mint.java:ro
+      - ../../infra/compose/uc/Mint.java:/opt/spike/Mint.java:ro
     mem_limit: 768m
     healthcheck:
       # With authorization on, an anonymous call gets 401: the server is up.

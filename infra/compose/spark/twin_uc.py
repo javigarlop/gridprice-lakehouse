@@ -1,16 +1,25 @@
 """Unity Catalog OSS REST helpers shared by Spark jobs on the twin (smoke test, Dagster assets).
 
 Spark can't create catalogs in Unity Catalog OSS, so jobs create the catalog and schema they
-need through the REST API first.
+need through the REST API first. Authorization is on (ADR 0012): every call sends the admin
+token, which the uc server writes to its config folder (the uc-conf volume) at every start.
 """
 
 import json
 import os
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 UC_API = os.environ["UC_URI"] + "/api/2.1/unity-catalog"
 CATALOG = "gridprice_twin"
+TOKEN_FILE = Path(os.environ.get("UC_TOKEN_FILE", "/twin/uc-conf/token.txt"))
+
+
+def headers() -> dict[str, str]:
+    """The headers of a REST call to UC as the admin: JSON, and the server's current token."""
+    token = TOKEN_FILE.read_text().strip()
+    return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
 
 def ensure(path: str, body: dict[str, str]) -> None:
@@ -18,7 +27,7 @@ def ensure(path: str, body: dict[str, str]) -> None:
     request = urllib.request.Request(  # noqa: S310 - fixed local URL
         f"{UC_API}/{path}",
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=headers(),
         method="POST",
     )
     try:

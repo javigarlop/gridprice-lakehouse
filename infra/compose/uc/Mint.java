@@ -1,8 +1,9 @@
-// Spike 3: sign a Unity Catalog OSS access token for a user, as the server's token exchange does
+// Sign a Unity Catalog OSS access token for a user, as the server's token exchange does
 // (SecurityContext.createAccessToken): issuer "internal", subject = the user's email, type ACCESS,
 // signed RS512 with the server's own key. Locally there is no identity provider to exchange a
 // token from; what the spike tests (which grants allow what) doesn't depend on how the token
-// was obtained. Run inside uc-auth, on the server's classpath (make spike-view-grants).
+// was obtained. Run inside the uc container, on the server's classpath: make twin-sql-as signs
+// the role users' tokens with it (ADR 0012); spike 3 ran it inside uc-auth.
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import java.nio.file.Files;
