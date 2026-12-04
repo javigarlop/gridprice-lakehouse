@@ -15,6 +15,14 @@ sources:
       - name: tariffs
         description: SCD2 history of each tariff's prices and standing charge; valid_to exclusive
 
+  # Written by gridprice.pii.vault (a job task on Databricks, a Dagster asset on the twin).
+  # Clear-text PII: only the masked models read it.
+  - name: pii
+    schema: pii
+    tables:
+      - name: customer_vault
+        description: Each customer's newest PII, one row per customer (gridprice.pii.vault)
+
   - name: gold
     schema: gold
     tables:
