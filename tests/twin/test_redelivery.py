@@ -94,7 +94,9 @@ Tables = dict[str, list[list[Any]]]
 
 
 def uc(method: str, path: str) -> None:
-    request = urllib.request.Request(f"{twin_uc.UC_API}/{path}", method=method)  # noqa: S310
+    request = urllib.request.Request(  # noqa: S310 - fixed local URL
+        f"{twin_uc.UC_API}/{path}", headers=twin_uc.headers(), method=method
+    )
     try:
         urllib.request.urlopen(request, timeout=30).close()  # noqa: S310 - fixed local URL
     except urllib.error.HTTPError as error:

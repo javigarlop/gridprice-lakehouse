@@ -1,0 +1,36 @@
+# Grants on the twin's Unity Catalog OSS (ADR 0012), applied by make twin-grants
+# (gridprice.governance.twin_grants). The twin's counterpart of make roles plus the bundle's
+# grants on Databricks (ADR 0009).
+#
+# Each role is a UC OSS user; tokens are signed locally by infra/compose/uc/Mint.java. The jobs
+# run as the server's admin and own what they create, so admin is not listed here.
+#
+# The file is the whole truth for the catalog and every schema in it: a privilege a role holds
+# there but that isn't listed is revoked. Tables are reconciled only when listed. Other
+# principals' grants are left alone.
+catalog: gridprice_twin
+
+users:
+  engineer: engineer@gridprice.test
+  analyst: analyst@gridprice.test
+  auditor: auditor@gridprice.test
+
+grants:
+  # Everything, read-only, inherited by every schema and table, future ones included: the
+  # Databricks engineer's catalog grant (make roles).
+  catalog gridprice_twin:
+    engineer: [USE CATALOG, USE SCHEMA, SELECT]
+    analyst: [USE CATALOG]
+    auditor: [USE CATALOG]
+
+  # The analyst reads the marts: the bill, and on the twin the masked tables (ADR 0004).
+  # The auditor may only enter the schema; its one table is granted below.
+  schema gridprice_twin.marts:
+    analyst: [USE SCHEMA, SELECT]
+    auditor: [USE SCHEMA]
+
+  # The auditor's view of the vault. On Databricks it reads pii.customer_vault through column
+  # masks; the twin has no masks, so it reads the dbt table with the same masked values.
+  # pii.erased_customers joins it once the twin's erasure flow exists.
+  table gridprice_twin.marts.customers_masked:
+    auditor: [SELECT]

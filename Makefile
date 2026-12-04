@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as erasure-tables erasure-request erasure-audit rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-twin-roles test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-grants twin-sql-as twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants probe-twin-grants spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as erasure-tables erasure-request erasure-audit rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -41,7 +41,15 @@ test-spark: twin-up ## Run the Spark unit tests (chispa) in the twin's dagster-c
 test-twin: twin-up ## Run the end-to-end re-delivery test on the twin (own catalog; about 16 min)
 	$(TWIN) run --rm -w /opt/gridprice \
 		-v $(CURDIR)/tests:/opt/gridprice/tests:ro -v $(CURDIR)/pyproject.toml:/opt/gridprice/pyproject.toml:ro \
-		dagster-code python -m pytest -m integration -p no:cacheprovider tests/twin
+		dagster-code python -m pytest -m integration -p no:cacheprovider tests/twin/test_redelivery.py
+
+test-twin-roles: twin-up ## Test what each role reads on the twin (needs make twin-grants; about 3 min)
+	engineer=$$($(TWIN_MINT) engineer@gridprice.test) && analyst=$$($(TWIN_MINT) analyst@gridprice.test) && \
+	auditor=$$($(TWIN_MINT) auditor@gridprice.test) && \
+	$(TWIN) run --rm -w /opt/gridprice \
+		-v $(CURDIR)/tests:/opt/gridprice/tests:ro -v $(CURDIR)/pyproject.toml:/opt/gridprice/pyproject.toml:ro \
+		-e TWIN_TOKEN_ENGINEER="$$engineer" -e TWIN_TOKEN_ANALYST="$$analyst" -e TWIN_TOKEN_AUDITOR="$$auditor" \
+		dagster-code python -m pytest -m integration -p no:cacheprovider tests/twin/test_roles.py
 
 test-databricks: ## Run the tests that use Databricks Connect on serverless (profile $(DATABRICKS_PROFILE))
 	uv run pytest -m databricks
@@ -78,10 +86,27 @@ twin-heartbeat: twin-up ## Dagster materializes the twin_heartbeat asset (Spark 
 
 # spark-sql runs from /tmp with the in-memory catalog: otherwise it creates a Hive (Derby)
 # metastore in its read-only working directory. Unity Catalog is the real catalog anyway.
-twin-sql: twin-up ## Spark SQL on the twin: Q="SELECT ..." runs a query, no Q opens a shell
-	$(TWIN) run --rm -w /tmp --entrypoint /opt/spark/bin/spark-sql spark \
-		--properties-file /opt/twin/spark-defaults.conf \
-		--conf spark.sql.catalogImplementation=in-memory $(if $(Q),-e "$(Q)")
+twin-sql: twin-up ## Spark SQL on the twin as admin: Q="SELECT ..." runs a query, no Q opens a shell
+	$(TWIN) run --rm -w /tmp --entrypoint /opt/twin/with-uc-token.sh spark \
+		/opt/spark/bin/spark-sql --conf spark.sql.catalogImplementation=in-memory $(if $(Q),-e "$(Q)")
+
+# Grants on the twin (ADR 0012): the role users and their grants, from governance/oss/grants.yml.
+# Run after dbt-twin: the auditor's table grant needs marts.customers_masked to exist.
+twin-grants: twin-up ## Create the twin's role users and make their grants match governance/oss/grants.yml
+	$(TWIN) run --rm --no-deps -v $(CURDIR)/governance:/opt/gridprice/governance:ro \
+		dagster-code python -m gridprice.governance.twin_grants /opt/gridprice/governance/oss/grants.yml
+
+# A role's token, signed by Mint.java inside uc with the server's key; the user must exist
+# (make twin-grants). Spark then reads as that role: a refused read is an HTTP 403, a refused
+# write hangs in Delta's commit retries (ADR 0012), so the query gets a time limit.
+TWIN_MINT := $(TWIN) exec -T uc sh -c 'java -cp "$$(cat server/target/classpath)" /opt/uc-tools/Mint.java "$$0"'
+
+twin-sql-as: twin-up ## Spark SQL on the twin as a role (ROLE=analyst|engineer|auditor Q="SELECT ...")
+	@echo "$(ROLE)" | grep -Eqx 'engineer|analyst|auditor' || { echo "usage: make twin-sql-as ROLE=engineer|analyst|auditor Q=..." >&2; exit 2; }
+	@test -n "$(Q)" || { echo "usage: make twin-sql-as ROLE=$(ROLE) Q=\"SELECT ...\"" >&2; exit 2; }
+	token=$$($(TWIN_MINT) $(ROLE)@gridprice.test) && \
+	$(TWIN) run --rm -w /tmp -e UC_TOKEN="$$token" --entrypoint /opt/twin/with-uc-token.sh spark \
+		timeout 180 /opt/spark/bin/spark-sql --conf spark.sql.catalogImplementation=in-memory -e "$(Q)"
 
 # The twin's counterpart of the two GitHub workflows' uploads to the prod Volume, with the same
 # layout: synthetic datasets by file name (an unchanged file is not copied again; copies get the
@@ -158,6 +183,28 @@ spike-view-grants: twin-up ## Spike 3: can a UC OSS user read a view without SEL
 	$(GRANTS_RUN) -e ANALYST_TOKEN="$$analyst" dagster-code python /opt/spike/probe.py analyst && \
 	$(GRANTS_RUN) -e ADMIN_TOKEN="$$admin" -e ANALYST_TOKEN="$$analyst" dagster-code \
 		python /opt/spike/probe.py control
+
+# Phase 4 probe on uc-auth, before the twin turns authorization on: do schema and catalog grants
+# reach their tables (future ones too), and does CREATE OR REPLACE keep a table's grants? Needs
+# only uc-auth: the probe runs in a one-off dagster-code container (--no-deps). Ends with a
+# restart of uc-auth, to see whether the admin token stays the same.
+PROBE_RUN := $(SPIKE_GRANTS) run --rm --no-deps -w /tmp -v $(CURDIR)/spikes/twin_grants:/opt/probe:ro
+
+probe-twin-grants: ## Phase 4 probe: how UC OSS grants inherit and survive a table rebuild
+	mkdir -p .twin/warehouse
+	$(SPIKE_GRANTS) --profile spike up -d --wait --force-recreate uc-auth
+	admin=$$($(SPIKE_GRANTS) exec -T uc-auth cat etc/conf/token.txt) && \
+	reader=$$($(SPIKE_GRANTS) exec -T uc-auth sh -c '$(MINT) reader@gridprice.test') && \
+	engineer=$$($(SPIKE_GRANTS) exec -T uc-auth sh -c '$(MINT) engineer@gridprice.test') && \
+	echo "$$admin" | cut -d. -f2 | python3 -c 'import base64, json, sys; s = sys.stdin.read().strip(); \
+		print("admin token claims:", json.loads(base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))))' && \
+	$(PROBE_RUN) -e ADMIN_TOKEN="$$admin" dagster-code python /opt/probe/probe.py setup && \
+	$(PROBE_RUN) -e READER_TOKEN="$$reader" dagster-code python /opt/probe/probe.py reader && \
+	$(PROBE_RUN) -e ENGINEER_TOKEN="$$engineer" dagster-code python /opt/probe/probe.py engineer && \
+	$(SPIKE_GRANTS) --profile spike restart uc-auth && sleep 10 && \
+	if [ "$$admin" = "$$($(SPIKE_GRANTS) exec -T uc-auth cat etc/conf/token.txt)" ]; then \
+		echo "admin token after restart: same"; else echo "admin token after restart: CHANGED"; fi
+	$(SPIKE_GRANTS) --profile spike stop uc-auth
 
 # Spike 4: datacontract-cli runs through uvx, in its own environment, so it can't clash with
 # databricks-connect in .venv.

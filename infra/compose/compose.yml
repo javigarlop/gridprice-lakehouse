@@ -25,13 +25,21 @@ services:
     volumes:
       # The catalog itself: an H2 database file. A named volume keeps it across restarts.
       - uc-db:/home/unitycatalog/etc/db
+      # The server's config folder: its token-signing key and the admin token (token.txt,
+      # rewritten at every start). A named volume keeps the key when the container is recreated,
+      # so tokens stay valid; Docker fills a new volume from the image's folder (ADR 0012).
+      - uc-conf:/home/unitycatalog/etc/conf
       # Table files, at the same path as in the Spark container.
       - ../../.twin/warehouse:/twin/warehouse
-      # Adds storage-root.tables, so managed tables (spark-pipelines creates them) work.
+      # Adds storage-root.tables, so managed tables (spark-pipelines creates them) work, and
+      # turns authorization on (ADR 0012).
       - ./uc/server.properties:/home/unitycatalog/etc/conf/server.properties:ro
+      # Signs tokens for the role users (make twin-sql-as), with the server's own key.
+      - ./uc/Mint.java:/opt/uc-tools/Mint.java:ro
     mem_limit: 768m
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/api/2.1/unity-catalog/catalogs >/dev/null || exit 1"]
+      # Up once the admin token is written; with authorization on, an anonymous call gets 401.
+      test: ["CMD-SHELL", "test -s etc/conf/token.txt && wget -qO- http://localhost:8080/api/2.1/unity-catalog/catalogs 2>&1 | grep -qE '401|Unauthorized'"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -42,6 +50,7 @@ services:
     depends_on:
       uc:
         condition: service_healthy
+        restart: true
     # Root, so Spark can write its package cache to the named volume below.
     user: "0"
     working_dir: /opt/twin
@@ -49,12 +58,15 @@ services:
       - ./spark:/opt/twin:ro
       - ../../.twin/warehouse:/twin/warehouse
       - ivy-cache:/root/.ivy2.5.2
+      - uc-conf:/twin/uc-conf:ro
     environment:
       UC_URI: http://uc:8080
     ports:
       - "127.0.0.1:4040:4040"
     mem_limit: 2g
-    entrypoint: ["/opt/spark/bin/spark-submit", "--properties-file", "/opt/twin/spark-defaults.conf"]
+    # with-uc-token.sh writes /opt/spark/conf/spark-defaults.conf with the token, which
+    # spark-submit reads by default.
+    entrypoint: ["/opt/twin/with-uc-token.sh", "/opt/spark/bin/spark-submit"]
     command: ["smoke.py"]
 
   # Postgres for the tools' own state, one database per tool: Dagster now, Marquez in Phase 4.
@@ -86,8 +98,13 @@ services:
     depends_on:
       uc:
         condition: service_healthy
+        # A recreated uc may have a new key: restart, to read the new token. This kills a run
+        # in progress (see make twin-up).
+        restart: true
       postgres:
         condition: service_healthy
+    # Writes Spark's config with the UC token, then runs the command (ADR 0012).
+    entrypoint: ["/opt/twin/with-uc-token.sh"]
     volumes:
       - *dagster-yaml
       - *dagster-storage
@@ -98,9 +115,9 @@ services:
       # by the synthetic_delivery asset (gridprice_orchestration.delivery), so not read-only.
       - ../../.twin/landing:/twin/landing
       - ./spark:/opt/twin:ro
-      - ./spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
       - ../../.twin/warehouse:/twin/warehouse
       - ivy-cache:/root/.ivy2.5.2
+      - uc-conf:/twin/uc-conf:ro
     environment:
       <<: *dagster-env
       UC_URI: http://uc:8080
@@ -148,6 +165,7 @@ services:
 
 volumes:
   uc-db:
+  uc-conf:
   ivy-cache:
   pg-data:
   dagster-storage:
