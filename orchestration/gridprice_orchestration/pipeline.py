@@ -156,8 +156,12 @@ def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.Materia
         spark.stop()
 
 
+# The vault (gridprice_orchestration.pii) runs in the same job, after Bronze customers. Selected
+# by key: that module imports this one.
 pipeline_job = dg.define_asset_job(
-    "pipeline_job", selection=dg.AssetSelection.assets(gridprice_pipeline)
+    "pipeline_job",
+    selection=dg.AssetSelection.assets(gridprice_pipeline)
+    | dg.AssetSelection.assets(dg.AssetKey(["pii", "customer_vault"])),
 )
 
 
