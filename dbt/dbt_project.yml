@@ -30,6 +30,12 @@ seeds:
 models:
   gridprice:
     +file_format: delta
+    # Masked customers (ADR 0004), twin only: Databricks masks the vault itself with column
+    # masks (ADR 0010) and will filter countries with row filters, so a copy there would mask
+    # twice. Tables, not views: a UC OSS view makes its reader load the base table (the vault).
+    masked:
+      +enabled: "{{ target.type == 'spark' }}"
+      +materialized: table
   # Elementary's results tables, in their own schema next to the marts: dbt names it
   # <target schema>_elementary, so marts_elementary (on Databricks the bundle owns it).
   #
