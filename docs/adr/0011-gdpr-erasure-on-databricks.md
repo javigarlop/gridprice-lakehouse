@@ -103,6 +103,38 @@ reaches 12-02, and `C000002` has 0 rows in Bronze, the vault, Silver and Gold.
 **Not finished yet:** `bronze.readings VERSION AS OF 2` still returns the 2,991 readings. Time
 travel reaches the person until `VACUUM`, which is the second step below.
 
+## Verified (2026-12-04, prod)
+
+The same customer, `C000002`, on prod (deployed from `main` at `73eab37`, job created
+2026-12-03 20:17 UTC, so well past the first finding's window). Request at 10:52:07 UTC
+(`make erasure-request ENV=prod CUSTOMER=C000002`), run `693012837794518`, started by the
+trigger.
+
+| Location | `erase` deleted | `verify` found |
+|---|---|---|
+| `pii.customer_vault` | 1 | 0 |
+| `bronze.customers` / landing customers files | 34 / 34 | 0 / 0 |
+| `bronze.meters` / landing meters files | 34 / 34 | 0 / 0 |
+| `bronze.readings` / landing readings files | 3,281 / 3,281 | 0 / 0 |
+| `marts.monthly_bill` | 3 | 0 |
+| Elementary samples | 0 | 0 |
+| Silver ×6, Gold (recomputed) | — | 0 each |
+
+After the run the vault holds 1,999 customers, `pii.erased_customers` holds `C000002`, and the
+published `landing/control/erased_customers.txt` lists them, so the next prod delivery leaves
+them out. Gold still equals Silver readings (6,520,129).
+
+| Step | Duration |
+|---|---|
+| Request → run start (trigger) | 1 min 28 s |
+| `erase` | 127 s |
+| `recompute` (pipeline update) | 152 s |
+| `verify` | 55 s |
+| **Request → `verified`** | **7.0 min** |
+
+A manual run of the job on 2026-12-03 (`ONE_TIME`, no request pending) erased nothing and wrote
+no audit row, as intended.
+
 ## Findings
 
 - **A change right after the job is created can be missed.** The first request was committed
