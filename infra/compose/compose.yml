@@ -111,6 +111,10 @@ services:
       - ../../orchestration:/opt/gridprice/orchestration:ro
       # The shared pipeline code (src/gridprice/pipelines), the same files Databricks runs.
       - ../../src:/opt/gridprice/src:ro
+      # The dbt project (marts and masked tables) and the twin's grants, run by pipeline_job after
+      # Gold (gridprice_orchestration.dbt_models, .governance). dbt writes under DBT_TARGET_PATH.
+      - ../../dbt:/opt/gridprice/dbt:ro
+      - ../../governance:/opt/gridprice/governance:ro
       # The twin's landing area, laid out like the prod Volume. Written by make twin-deliver and
       # by the synthetic_delivery asset (gridprice_orchestration.delivery), so not read-only.
       - ../../.twin/landing:/twin/landing
@@ -122,6 +126,7 @@ services:
       <<: *dagster-env
       UC_URI: http://uc:8080
       PYTHONPATH: /opt/gridprice/orchestration:/opt/gridprice/src:/opt/twin
+      DBT_TARGET_PATH: /tmp/dbt/target
     ports:
       - "127.0.0.1:4041:4040"
     # Raised from 1.5g (2026-12-01): a run's Spark JVM died at 1.5g (cause not confirmed) and the

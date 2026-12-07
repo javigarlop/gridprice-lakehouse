@@ -6,7 +6,9 @@ reconciled, listed or not, so a grant made by hand on a schema shows up and is u
 are reconciled only when listed. Principals that aren't roles (admin, anyone else) are never
 touched. Safe to re-run: a second run changes nothing.
 
-Runs as the server's admin, in a one-off dagster-code container (make twin-grants):
+Runs as the server's admin: in Dagster's pipeline_job after dbt (asset governance/twin_grants,
+gridprice_orchestration.governance), or by hand in a one-off dagster-code container
+(make twin-grants):
     python -m gridprice.governance.twin_grants /opt/gridprice/governance/oss/grants.yml
 """
 
@@ -15,6 +17,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -129,14 +132,20 @@ class UnityCatalog:
         self.call("PATCH", f"{self.api}/permissions/{kind}/{name}", {"changes": patch})
 
 
-def apply(config: Config, uc: UnityCatalog) -> int:
+def admin() -> UnityCatalog:
+    """The twin's UC as the server's admin, with the token the server writes at every start."""
+    token = Path(os.environ.get("UC_TOKEN_FILE", "/twin/uc-conf/token.txt")).read_text().strip()
+    return UnityCatalog(os.environ["UC_URI"], token)
+
+
+def apply(config: Config, uc: UnityCatalog, log: Callable[[str], None] = print) -> int:
     """Create missing users and reconcile the grants; returns the number of changes made."""
     made = 0
     existing = uc.users()
     for role, email in config.users.items():
         if email not in existing:
             uc.create_user(email)
-            print(f"created user {email} ({role})")
+            log(f"created user {email} ({role})")
             made += 1
 
     managed = set(config.users.values())
@@ -149,17 +158,15 @@ def apply(config: Config, uc: UnityCatalog) -> int:
         if patch:
             uc.update(kind, name, patch)
             for change in patch:
-                print(f"{kind} {name}: {change}")
+                log(f"{kind} {name}: {change}")
             made += len(patch)
         else:
-            print(f"{kind} {name}: up to date")
+            log(f"{kind} {name}: up to date")
     return made
 
 
 def main() -> None:
-    config = load(Path(sys.argv[1]))
-    token = Path(os.environ.get("UC_TOKEN_FILE", "/twin/uc-conf/token.txt")).read_text().strip()
-    made = apply(config, UnityCatalog(os.environ["UC_URI"], token))
+    made = apply(load(Path(sys.argv[1])), admin())
     print(f"{made} change(s)" if made else "no changes: the grants match grants.yml")
 
 
