@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-twin-roles test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-grants twin-sql-as twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants probe-twin-grants spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as erasure-tables erasure-request erasure-audit rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-twin-roles test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-grants twin-sql-as twin-erasure-request twin-erasure-verify twin-erasure-audit twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants probe-twin-grants probe-twin-erasure spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as erasure-tables erasure-request erasure-audit rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -115,10 +115,16 @@ twin-sql-as: twin-up ## Spark SQL on the twin as a role (ROLE=analyst|engineer|a
 # changed since the last delivery into a new run=<UTC time>/ folder.
 TWIN_RAW := .twin/landing/raw
 TWIN_PRICES_MARK := .twin/landing/.prices-delivered
+TWIN_ERASED := .twin/landing/control/erased_customers.txt
 twin-deliver: ## Copy landing/ into the twin's landing area; Dagster's landing_sensor then loads Bronze
-	for dataset in $(SYNTHETIC_DATASETS); do \
+	@# landing/ comes from make generate, which doesn't know who the twin erased: copying it
+	@# would bring them back. After an erasure, the twin's own delivery (asset landing/synthetic)
+	@# leaves them out; only prices are copied from here.
+	if [ -s $(TWIN_ERASED) ]; then \
+		echo "synthetic datasets: not copied, the twin has erased customers ($(TWIN_ERASED)); deliver them with Dagster's landing/synthetic"; \
+	else for dataset in $(SYNTHETIC_DATASETS); do \
 		mkdir -p $(TWIN_RAW)/$$dataset && rsync -r --checksum landing/$$dataset/ $(TWIN_RAW)/$$dataset/ || exit 1; \
-	done
+	done; fi
 	run=$(TWIN_RAW)/prices/run=$$(date -u +%Y%m%dT%H%M%SZ); \
 	files=$$(cd landing/prices && if [ -f ../../$(TWIN_PRICES_MARK) ]; then find . -name '*.parquet' -newer ../../$(TWIN_PRICES_MARK); else find . -name '*.parquet'; fi); \
 	if [ -n "$$files" ]; then \
@@ -141,6 +147,22 @@ dbt-twin: twin-up dbt-deps ## Run dbt on the twin (CMD=build by default)
 		-v $(CURDIR)/dbt:/opt/gridprice/dbt:ro \
 		-e DBT_TARGET_PATH=/tmp/dbt/target -e DBT_LOG_PATH=/tmp/dbt/logs \
 		dagster-code dbt $(or $(CMD),$(DBT_CMD)) --profiles-dir . --target twin
+
+# GDPR erasure on the twin (ADR 0013). The twin has no table update trigger, so the request target
+# records the request and queues erasure_job through the webserver's workspace, like a run started
+# from the UI; sensors then start the rebuild (pipeline_job) and erasure_verify_job. About 15 min.
+TWIN_LAUNCH := $(TWIN) exec -T dagster-webserver dagster job launch -w workspace.yaml -l gridprice -j
+
+twin-erasure-request: twin-up ## Ask the twin to erase a customer (CUSTOMER=C000123); queues erasure_job
+	@echo "$(CUSTOMER)" | grep -Eqx 'C[0-9]{6}' || { echo "CUSTOMER must look like C000123" >&2; exit 2; }
+	$(TWIN) run --rm --no-deps -w /tmp dagster-code python -m gridprice_orchestration.erasure $(CUSTOMER)
+	$(TWIN_LAUNCH) erasure_job
+
+twin-erasure-verify: twin-up ## Verify the twin's erasures again (after a failed rebuild and make twin-pipeline)
+	$(TWIN_LAUNCH) erasure_verify_job
+
+twin-erasure-audit: twin-up ## Show the twin's erasure requests and their audit trail
+	$(MAKE) --no-print-directory twin-sql Q="SELECT r.customer_id, r.requested_at, a.step, a.at, round((unix_timestamp(a.at) - unix_timestamp(r.requested_at)) / 60, 1) AS minutes, a.row_counts FROM pii.erasure_requests r LEFT JOIN pii.erasure_audit a USING (request_id) ORDER BY r.requested_at, a.at"
 
 twin-logs: ## Follow the twin's logs (SERVICE=dagster-code for one service)
 	$(TWIN) logs -f $(SERVICE)
@@ -211,6 +233,12 @@ probe-twin-grants: ## Phase 4 probe: how UC OSS grants inherit and survive a tab
 # databricks-connect in .venv.
 DATACONTRACT := uvx --python 3.12 --from 'datacontract-cli[duckdb,databricks]==1.2.11' datacontract
 CONTRACT := spikes/datacontract/bronze_prices.odcs.yaml
+# Phase 4 probe in its own schema spike_erasure of the twin's catalog; the twin's real tables are
+# only read.
+probe-twin-erasure: twin-up ## Phase 4 probe: DELETE, REORG PURGE, time travel and VACUUM on UC OSS
+	$(TWIN) run --rm --no-deps -w /tmp -v $(CURDIR)/spikes/twin_erasure:/opt/spike:ro \
+		dagster-code python /opt/spike/probe.py
+
 DC_RUN := $(TWIN) run --rm -w /tmp -v $(CURDIR)/spikes/datacontract:/opt/spike:ro
 
 spike-datacontract: twin-up ## Spike 4: one ODCS contract on the twin (needs landing/prices from fetch-prices)

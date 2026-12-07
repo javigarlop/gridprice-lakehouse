@@ -10,13 +10,17 @@ The vault holds PII in clear text. On the twin, the analyst gets masked tables b
 never the vault itself (ADR 0004); UC OSS has no column masks.
 """
 
+from pathlib import Path
+
 import dagster as dg
 from pyspark.sql import SparkSession
 from twin_uc import CATALOG, ensure_schema
 
+from gridprice.erasure.twin import ensure_tables
 from gridprice.pii.vault import refresh_vault
 
 VAULT = dg.AssetKey(["pii", "customer_vault"])
+ERASURE_SQL = Path("/opt/gridprice/governance/databricks/erasure.sql")
 
 
 @dg.asset(
@@ -32,6 +36,9 @@ def customer_vault(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     spark = SparkSession.builder.appName("pii-vault").getOrCreate()
     try:
         counts = refresh_vault(spark, CATALOG)
+        # The erasure request queue and audit log, as the governance task creates them on every
+        # Databricks ingest run: they must exist before the grants (governance/twin_grants).
+        ensure_tables(spark, CATALOG, ERASURE_SQL)
         rows = spark.table(f"{CATALOG}.pii.customer_vault").count()
     finally:
         spark.stop()

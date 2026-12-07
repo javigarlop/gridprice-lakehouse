@@ -1,4 +1,7 @@
-"""The erasure job's SQL and control flow, without Spark; end to end it runs on dev (ADR 0011)."""
+"""The erasure steps' SQL and control flow, without Spark (ADR 0011, ADR 0013).
+
+End to end they run on dev and prod, and on the twin (make twin-erasure-request).
+"""
 
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -6,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from pyspark.sql import Row
 
+from gridprice.erasure import flow
 from gridprice.erasure.tables import LOCATIONS, Location, checked_ids, predicate
 from gridprice.jobs import erasure
 
@@ -46,7 +50,7 @@ def test_every_table_written_outside_the_pipeline_is_erased_and_every_view_check
         "marts_elementary.test_result_rows",
     }
     checked = {location.table.split(".")[0] for location in LOCATIONS if not location.erase}
-    assert checked == {"silver", "gold"}
+    assert checked == {"silver", "gold", "marts"}  # marts: the twin's masked tables
 
 
 def _spark(pending: list[Row], *, deleted: int = 3, found: int = 0) -> MagicMock:
@@ -81,7 +85,7 @@ def no_landing(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     fake = MagicMock()
     fake.erase.return_value = {"landing/customers": 31}
     fake.scan.return_value = {"landing/customers": 0}
-    monkeypatch.setattr(erasure, "landing", fake)
+    monkeypatch.setattr(flow, "landing", fake)
     return fake
 
 
@@ -89,7 +93,7 @@ def test_erase_lists_the_customer_first_then_deletes_and_purges_then_audits(
     no_landing: MagicMock,
 ) -> None:
     spark = _spark([REQUEST])
-    erasure.erase(spark, "gridprice_dev", Path("/Volumes/x"))
+    flow.erase(spark, "gridprice_dev", Path("/Volumes/x"))
     run = _statements(spark)
     merges = [i for i, s in enumerate(run) if s.startswith("MERGE INTO gridprice_dev.pii.erased")]
     deletes = [i for i, s in enumerate(run) if s.startswith("DELETE")]
@@ -99,7 +103,9 @@ def test_erase_lists_the_customer_first_then_deletes_and_purges_then_audits(
     assert "DELETE FROM gridprice_dev.bronze.readings WHERE meter_id IN ('ES-000002-0')" in run
     assert "REORG TABLE gridprice_dev.pii.customer_vault APPLY (PURGE)" in run
     assert not any("silver." in s and s.startswith("DELETE") for s in run)
-    no_landing.erase.assert_called_once_with(Path("/Volumes/x"), ["C000002"], ["ES-000002-0"])
+    no_landing.erase.assert_called_once_with(
+        Path("/Volumes/x"), ["C000002"], ["ES-000002-0"], keep_mtime=False
+    )
     # The whole erased list, published before the landing files are cleaned.
     control = Path("/Volumes/control/erased_customers.txt")
     no_landing.publish_erased.assert_called_once_with(control, ["C000001", "C000002"])
@@ -114,14 +120,14 @@ def test_erase_lists_the_customer_first_then_deletes_and_purges_then_audits(
 @pytest.mark.usefixtures("no_landing")
 def test_erase_skips_purge_when_nothing_was_deleted() -> None:
     spark = _spark([REQUEST], deleted=0)
-    erasure.erase(spark, "gridprice_dev", Path("/Volumes/x"))
+    flow.erase(spark, "gridprice_dev", Path("/Volumes/x"))
     assert not any(s.startswith("REORG") for s in _statements(spark))
 
 
 def test_without_pending_requests_erase_only_republishes_and_verify_does_nothing(
     no_landing: MagicMock,
 ) -> None:
-    for step in (erasure.erase, erasure.verify):
+    for step in (flow.erase, flow.verify):
         spark = _spark([])
         step(spark, "gridprice_dev", Path("/Volumes/gridprice_dev/landing/raw"))
         assert len(_statements(spark)) == 1
@@ -135,7 +141,7 @@ def test_without_pending_requests_erase_only_republishes_and_verify_does_nothing
 @pytest.mark.usefixtures("no_landing")
 def test_verify_writes_verified_when_nothing_is_left() -> None:
     spark = _spark([REQUEST], found=0)
-    erasure.verify(spark, "gridprice_dev", Path("/Volumes/x"))
+    flow.verify(spark, "gridprice_dev", Path("/Volumes/x"))
     rows = spark.createDataFrame.call_args.args[0]
     assert rows[0][2] == "verified"
     assert set(rows[0][4]) == {location.table for location in LOCATIONS} | {"landing/customers"}
@@ -145,7 +151,7 @@ def test_verify_writes_verified_when_nothing_is_left() -> None:
 def test_verify_writes_failed_and_raises_when_rows_are_left() -> None:
     spark = _spark([REQUEST], found=2)
     with pytest.raises(RuntimeError, match="still found"):
-        erasure.verify(spark, "gridprice_dev", Path("/Volumes/x"))
+        flow.verify(spark, "gridprice_dev", Path("/Volumes/x"))
     assert spark.createDataFrame.call_args.args[0][0][2] == "failed"
 
 
@@ -153,7 +159,7 @@ def test_verify_writes_failed_and_raises_when_rows_are_left() -> None:
 def test_refuses_catalog_names_that_are_not_plain() -> None:
     spark = _spark([REQUEST])
     with pytest.raises(ValueError, match="not a plain catalog name"):
-        erasure.erase(spark, "gridprice_dev; DROP TABLE x", Path("/Volumes/x"))
+        flow.erase(spark, "gridprice_dev; DROP TABLE x", Path("/Volumes/x"))
     spark.sql.assert_not_called()
 
 
@@ -167,4 +173,44 @@ def test_main_runs_the_step_on_the_catalog_volume(monkeypatch: pytest.MonkeyPatc
         builder.getOrCreate.return_value,
         "gridprice_prod",
         Path("/Volumes/gridprice_prod/landing/raw"),
+    )
+
+
+@pytest.mark.usefixtures("no_landing")
+def test_erase_without_purge_deletes_but_never_reorgs_and_returns_the_customers() -> None:
+    spark = _spark([REQUEST])
+    assert flow.erase(spark, "gridprice_dev", Path("/Volumes/x"), purge=False) == ["C000002"]
+    run = _statements(spark)
+    assert any(s.startswith("DELETE") for s in run)
+    assert not any(s.startswith("REORG") for s in run)
+
+
+def test_erase_can_keep_the_landing_files_mtimes(no_landing: MagicMock) -> None:
+    flow.erase(_spark([REQUEST]), "gridprice_dev", Path("/Volumes/x"), keep_mtime=True)
+    assert no_landing.erase.call_args.kwargs == {"keep_mtime": True}
+
+
+@pytest.mark.usefixtures("no_landing")
+def test_verify_counts_extra_places_and_fails_when_they_hold_the_person() -> None:
+    extra = MagicMock(return_value={"warehouse/data_files": 1})
+    spark = _spark([REQUEST], found=0)
+    with pytest.raises(RuntimeError, match="warehouse/data_files"):
+        flow.verify(spark, "gridprice_dev", Path("/Volumes/x"), extra=extra)
+    extra.assert_called_once_with(["C000002"], ["ES-000002-0"])
+    rows = spark.createDataFrame.call_args.args[0]
+    assert rows[0][2] == "failed"
+    assert rows[0][4]["warehouse/data_files"] == 1
+
+
+def test_main_erases_with_a_purge(monkeypatch: pytest.MonkeyPatch) -> None:
+    step = MagicMock()
+    monkeypatch.setattr(erasure, "erase", step)
+    builder = MagicMock()
+    monkeypatch.setattr(erasure.DatabricksSession, "builder", builder)
+    erasure.main(["--catalog", "gridprice_dev", "--step", "erase"])
+    step.assert_called_once_with(
+        builder.getOrCreate.return_value,
+        "gridprice_dev",
+        Path("/Volumes/gridprice_dev/landing/raw"),
+        purge=True,
     )

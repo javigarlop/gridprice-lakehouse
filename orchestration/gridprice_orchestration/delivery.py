@@ -22,7 +22,8 @@ from datetime import date, timedelta
 
 import dagster as dg
 
-from gridprice.ingestion.synthetic.__main__ import DEFAULT_CUSTOMERS, DEFAULT_SEED, run
+from gridprice.erasure.flow import control_file
+from gridprice.ingestion.synthetic.__main__ import DEFAULT_CUSTOMERS, DEFAULT_SEED, read_erased, run
 from gridprice.ingestion.synthetic.model import EPOCH
 from gridprice_orchestration.pipeline import LANDING
 
@@ -42,10 +43,16 @@ DELIVERY_DAYS = dg.DailyPartitionsDefinition(
 def synthetic_delivery(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     """Write one delivery day's tariffs, customers, meters and readings into the landing area."""
     day = date.fromisoformat(context.partition_key)
-    paths = run([day], DEFAULT_CUSTOMERS, DEFAULT_SEED, LANDING)
+    # Like the prod delivery (infra/databricks/deliver-synthetic.sh): leave out every customer
+    # the erasure job has listed (gridprice_orchestration.erasure). No file: no one erased.
+    erased_list = control_file(LANDING)
+    erased = read_erased(erased_list) if erased_list.exists() else frozenset()
+    paths = run([day], DEFAULT_CUSTOMERS, DEFAULT_SEED, LANDING, erased)
     for path in paths:
         context.log.info(f"wrote {path}")
-    return dg.MaterializeResult(metadata={"delivery_day": str(day), "files": len(paths)})
+    return dg.MaterializeResult(
+        metadata={"delivery_day": str(day), "files": len(paths), "left_out": len(erased)}
+    )
 
 
 delivery_job = dg.define_asset_job(

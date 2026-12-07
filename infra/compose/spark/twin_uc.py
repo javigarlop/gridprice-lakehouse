@@ -10,6 +10,7 @@ import os
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 UC_API = os.environ["UC_URI"] + "/api/2.1/unity-catalog"
 CATALOG = "gridprice_twin"
@@ -43,3 +44,21 @@ def ensure_schema(schema: str, comment: str) -> None:
     """Create the twin catalog and one of its schemas if they don't exist yet."""
     ensure("catalogs", {"name": CATALOG, "comment": "Open-source twin of gridprice_<env>"})
     ensure("schemas", {"name": schema, "catalog_name": CATALOG, "comment": comment})
+
+
+def get(path: str) -> Any:
+    """GET a Unity Catalog REST path as the admin; the parsed JSON body."""
+    request = urllib.request.Request(f"{UC_API}/{path}", headers=headers())  # noqa: S310
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed local URL
+        return json.load(response)
+
+
+def table_ids() -> set[str]:
+    """The ID of every table in every catalog: each managed table's storage folder name."""
+    ids = set()
+    for catalog in get("catalogs").get("catalogs", []):
+        name = catalog["name"]
+        for schema in get(f"schemas?catalog_name={name}").get("schemas", []):
+            query = f"catalog_name={name}&schema_name={schema['name']}&max_results=1000"
+            ids.update(table["table_id"] for table in get(f"tables?{query}").get("tables", []))
+    return ids

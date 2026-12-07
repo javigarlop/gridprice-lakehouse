@@ -55,8 +55,14 @@ def test_the_repo_file_loads_with_the_adr_0012_grants() -> None:
         A: {"USE SCHEMA", "SELECT"},
         U: {"USE SCHEMA"},
     }
-    # The auditor never gets anything on pii: the twin has no masks there.
-    assert not any(name.startswith("gridprice_twin.pii") for _, name in config.grants)
+    # On pii, the auditor reads the erasure trail only, never the vault: the twin has no masks.
+    pii = {name: grants for (_, name), grants in config.grants.items() if ".pii" in name}
+    assert pii == {
+        "gridprice_twin.pii": {U: {"USE SCHEMA"}},
+        "gridprice_twin.pii.erasure_requests": {U: {"SELECT"}},
+        "gridprice_twin.pii.erasure_audit": {U: {"SELECT"}},
+        "gridprice_twin.pii.erased_customers": {U: {"SELECT"}},
+    }
 
 
 @pytest.mark.parametrize(
