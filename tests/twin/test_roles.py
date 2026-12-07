@@ -38,13 +38,15 @@ TABLES = (
     "gold.consumption_cost",
     "silver.customers",
     "pii.customer_vault",
+    "pii.erasure_audit",
+    "pii.erased_customers",
 )
 
 # What each role may read; every other table in TABLES must be refused.
 ALLOWED = {
     "engineer": set(TABLES),
     "analyst": {"marts.monthly_bill", "marts.customers_masked", "marts.customers_masked_es"},
-    "auditor": {"marts.customers_masked"},
+    "auditor": {"marts.customers_masked", "pii.erasure_audit", "pii.erased_customers"},
 }
 
 PROBE = """
@@ -99,7 +101,10 @@ def test_role_reads_only_what_it_is_granted(
 ) -> None:
     outcome = results[role][table]
     if table in ALLOWED[role]:
-        assert outcome.get("rows", 0) > 0, f"{role} should read {table}: {outcome}"
+        assert "rows" in outcome, f"{role} should read {table}: {outcome}"
+        # The erasure tables may still be empty; every other table has rows.
+        if table not in ("pii.erasure_audit", "pii.erased_customers"):
+            assert outcome["rows"] > 0, f"{role} reads {table}, but it is empty: {outcome}"
     else:
         assert "error" in outcome, f"{role} read {table}, which it isn't granted: {outcome}"
         assert "403" in outcome["error"], f"{role} on {table}: not a UC refusal: {outcome}"

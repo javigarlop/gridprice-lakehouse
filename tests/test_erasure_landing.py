@@ -1,5 +1,6 @@
 """Erasure in the landing files, on real Parquet files in a temporary Volume layout."""
 
+import os
 from pathlib import Path
 
 import pyarrow as pa
@@ -92,3 +93,18 @@ def test_publish_erased_writes_one_sorted_id_per_line(tmp_path: Path) -> None:
     assert path.read_text() == "C000002\nC000009\n"
     landing.publish_erased(path, [])
     assert path.read_text() == ""
+
+
+def test_keep_mtime_rewrites_the_file_but_keeps_its_modification_time(root: Path) -> None:
+    file = root / "customers" / "2026-12-01.parquet"
+    os.utime(file, ns=(1_000_000_000, 1_000_000_000))
+    landing.erase(root, ["C000002"], METERS, keep_mtime=True)
+    assert file.stat().st_mtime_ns == 1_000_000_000
+    assert pq.read_table(file)["customer_id"].to_pylist() == ["C000001"]
+
+
+def test_without_keep_mtime_a_rewritten_file_is_newer(root: Path) -> None:
+    file = root / "customers" / "2026-12-01.parquet"
+    os.utime(file, ns=(1_000_000_000, 1_000_000_000))
+    landing.erase(root, ["C000002"], METERS)
+    assert file.stat().st_mtime_ns > 1_000_000_000

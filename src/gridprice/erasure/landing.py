@@ -11,6 +11,7 @@ paths. The new file is written to local disk first and then copied over the old 
 temporary file ever appears in the Volume, where the ingest job would load it.
 """
 
+import os
 import shutil
 import tempfile
 from collections.abc import Iterable
@@ -49,27 +50,37 @@ def scan(root: Path, customers: Iterable[str], meters: Iterable[str]) -> dict[st
     return found
 
 
-def remove_rows(file: Path, column: str, ids: pa.Array) -> int:
-    """Rewrite ``file`` without the rows whose ``column`` is in ``ids``; the rows removed."""
+def remove_rows(file: Path, column: str, ids: pa.Array, *, keep_mtime: bool = False) -> int:
+    """Rewrite ``file`` without the rows whose ``column`` is in ``ids``; the rows removed.
+
+    ``keep_mtime`` gives the new file the old one's access and modification times (the twin:
+    its ``landing_sensor`` starts a run when a file's modification time moves on).
+    """
     table = pq.read_table(file)
     keep = pc.invert(pc.is_in(table[column], ids))
     removed: int = table.num_rows - (pc.sum(keep).as_py() or 0)
     if removed:
+        before = file.stat()
         with tempfile.TemporaryDirectory() as tmp:
             local = Path(tmp) / file.name
             pq.write_table(table.filter(keep), local)
             shutil.copyfile(local, file)
+        if keep_mtime:
+            os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
     return removed
 
 
-def erase(root: Path, customers: Iterable[str], meters: Iterable[str]) -> dict[str, int]:
+def erase(
+    root: Path, customers: Iterable[str], meters: Iterable[str], *, keep_mtime: bool = False
+) -> dict[str, int]:
     """Remove these customers' rows from every landing file; rows removed per dataset."""
     customers, meters = list(customers), list(meters)
     removed = {}
     for dataset, column, pattern in DATASETS:
         ids = _ids(column, customers, meters)
         removed[f"landing/{dataset}"] = sum(
-            remove_rows(file, column, ids) for file in _files(root, dataset, pattern)
+            remove_rows(file, column, ids, keep_mtime=keep_mtime)
+            for file in _files(root, dataset, pattern)
         )
     return removed
 

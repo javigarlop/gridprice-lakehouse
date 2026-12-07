@@ -31,6 +31,16 @@ grants:
 
   # The auditor's view of the vault. On Databricks it reads pii.customer_vault through column
   # masks; the twin has no masks, so it reads the dbt table with the same masked values.
-  # pii.erased_customers joins it once the twin's erasure flow exists.
   table gridprice_twin.marts.customers_masked:
+    auditor: [SELECT]
+
+  # The erasure trail (ADR 0011, ADR 0013). On Databricks the auditor reads all of pii; here it
+  # gets the schema and these tables only, never the vault, which isn't masked on the twin.
+  schema gridprice_twin.pii:
+    auditor: [USE SCHEMA]
+  table gridprice_twin.pii.erasure_requests:
+    auditor: [SELECT]
+  table gridprice_twin.pii.erasure_audit:
+    auditor: [SELECT]
+  table gridprice_twin.pii.erased_customers:
     auditor: [SELECT]

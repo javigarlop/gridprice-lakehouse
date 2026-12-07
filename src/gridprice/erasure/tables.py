@@ -3,8 +3,9 @@
 Tables written outside the pipeline are deleted from directly (``erase=True``). The pipeline's
 Silver and Gold materialized views refuse ``DELETE`` and time travel; they lose the person
 when the next pipeline update recomputes them from the cleaned Bronze tables, so they are only
-checked (``erase=False``). Readings carry a meter ID, not a customer ID, so they are found
-through the person's meters, including old ones from before a move.
+checked (``erase=False``), like the twin's masked dbt tables. Readings carry a meter ID, not a
+customer ID, so they are found through the person's meters, including old ones from before a
+move.
 """
 
 import re
@@ -37,6 +38,12 @@ LOCATIONS = (
     Location("silver.readings", "meter_id", erase=False),
     Location("silver.readings_quarantine", "meter_id", erase=False),
     Location("gold.consumption_cost", "customer_id", erase=False),
+    # Twin only (ADR 0004): dbt tables rebuilt from the vault, so only checked. Databricks masks
+    # the vault itself and has no such tables; a missing table is skipped.
+    Location("marts.customers_masked", "customer_id", erase=False),
+    Location("marts.customers_masked_es", "customer_id", erase=False),
+    Location("marts.customers_masked_nl", "customer_id", erase=False),
+    Location("marts.customers_masked_de", "customer_id", erase=False),
 )
 
 
