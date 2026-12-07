@@ -1,8 +1,10 @@
 # Dagster for the twin's image (Dockerfile). Kept out of pyproject.toml so .venv stays free of
-# Dagster's dependency tree; bump all three together.
+# Dagster's dependency tree; bump all four together. dagster-dbt runs the dbt project below as
+# assets in pipeline_job (gridprice_orchestration.dbt_models).
 dagster==1.13.31
 dagster-webserver==1.13.31
 dagster-postgres==0.29.31
+dagster-dbt==0.29.31
 
 # Spark Connect client, needed by spark-pipelines (pyspark/sql/connect/utils.py lists them).
 # pandas 2.x: pandas 3 support in pyspark 4.2 is unconfirmed. pyarrow < 25, as in pyproject.toml.

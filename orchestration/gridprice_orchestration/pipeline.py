@@ -156,12 +156,16 @@ def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.Materia
         spark.stop()
 
 
-# The vault (gridprice_orchestration.pii) runs in the same job, after Bronze customers. Selected
-# by key: that module imports this one.
+# One job, like the Databricks ingest job: the pipeline, then the vault after Bronze customers
+# (gridprice_orchestration.pii), dbt after Gold and the vault (gridprice_orchestration.dbt_models,
+# group marts), and the grants after dbt (gridprice_orchestration.governance). Dagster orders them
+# by their dependencies. Selected by key and group, so this module imports none of them.
 pipeline_job = dg.define_asset_job(
     "pipeline_job",
     selection=dg.AssetSelection.assets(gridprice_pipeline)
-    | dg.AssetSelection.assets(dg.AssetKey(["pii", "customer_vault"])),
+    | dg.AssetSelection.assets(dg.AssetKey(["pii", "customer_vault"]))
+    | dg.AssetSelection.groups("marts")
+    | dg.AssetSelection.assets(dg.AssetKey(["governance", "twin_grants"])),
 )
 
 

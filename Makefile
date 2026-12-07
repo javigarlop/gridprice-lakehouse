@@ -91,7 +91,8 @@ twin-sql: twin-up ## Spark SQL on the twin as admin: Q="SELECT ..." runs a query
 		/opt/spark/bin/spark-sql --conf spark.sql.catalogImplementation=in-memory $(if $(Q),-e "$(Q)")
 
 # Grants on the twin (ADR 0012): the role users and their grants, from governance/oss/grants.yml.
-# Run after dbt-twin: the auditor's table grant needs marts.customers_masked to exist.
+# pipeline_job runs this after dbt; by hand, run it after dbt-twin: the auditor's table grant
+# needs marts.customers_masked to exist.
 twin-grants: twin-up ## Create the twin's role users and make their grants match governance/oss/grants.yml
 	$(TWIN) run --rm --no-deps -v $(CURDIR)/governance:/opt/gridprice/governance:ro \
 		dagster-code python -m gridprice.governance.twin_grants /opt/gridprice/governance/oss/grants.yml
@@ -125,7 +126,7 @@ twin-deliver: ## Copy landing/ into the twin's landing area; Dagster's landing_s
 	else echo "prices: nothing new"; fi
 	touch $(TWIN_PRICES_MARK)
 
-twin-pipeline: twin-up ## Run the pipeline (Bronze, Silver, Gold) on the twin now, without waiting for the sensor
+twin-pipeline: twin-up ## Run the pipeline (Bronze, Silver, Gold, vault, dbt, grants) on the twin now, without waiting for the sensor
 	$(TWIN) exec dagster-code dagster job execute -m gridprice_orchestration -j pipeline_job
 
 # dbt on the twin: dbt-spark in the Dagster image, on an in-process SparkSession (target twin).

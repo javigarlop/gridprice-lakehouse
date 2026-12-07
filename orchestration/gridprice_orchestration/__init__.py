@@ -6,13 +6,23 @@ Loaded by the dagster-code container (`dagster code-server start -m gridprice_or
 import dagster as dg
 
 from gridprice_orchestration.assets import twin_heartbeat
+from gridprice_orchestration.dbt_models import dbt_resource, gridprice_dbt
 from gridprice_orchestration.delivery import daily_delivery, delivery_job, synthetic_delivery
+from gridprice_orchestration.governance import twin_grants
 from gridprice_orchestration.pii import customer_vault
 from gridprice_orchestration.pipeline import gridprice_pipeline, landing_sensor, pipeline_job
 
 defs = dg.Definitions(
-    assets=[twin_heartbeat, synthetic_delivery, gridprice_pipeline, customer_vault],
+    assets=[
+        twin_heartbeat,
+        synthetic_delivery,
+        gridprice_pipeline,
+        customer_vault,
+        gridprice_dbt,
+        twin_grants,
+    ],
     jobs=[pipeline_job, delivery_job],
     schedules=[daily_delivery],
     sensors=[landing_sensor],
+    resources={"dbt": dbt_resource},
 )
