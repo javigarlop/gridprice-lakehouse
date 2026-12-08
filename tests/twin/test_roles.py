@@ -165,3 +165,20 @@ def test_a_role_session_cannot_reach_dagster_or_postgres(host: str, port: int) -
 def test_a_role_session_can_reach_unity_catalog() -> None:
     """The control for the test above: the role network still has uc."""
     socket.create_connection(("uc", 8080), timeout=5).close()
+
+
+def reachable(host: str, port: int) -> bool:
+    try:
+        socket.create_connection((host, port), timeout=5).close()
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("port", [3000, 4041, 8090, 5432, 5433])
+def test_a_role_session_cannot_reach_the_laptops_ports(port: int) -> None:
+    """Leak D's bypass (audit 2026-12-08): Docker Desktop's host.docker.internal reached the ports
+    the laptop publishes (Dagster's UI on 3000, a run's Spark UI on 4041) and its own services
+    (Postgres on 5432 and 5433). The role network is internal, so there is no route out."""
+    assert not reachable("host.docker.internal", port)
+    assert not reachable("192.168.65.254", port)  # Docker Desktop's host address, by IP

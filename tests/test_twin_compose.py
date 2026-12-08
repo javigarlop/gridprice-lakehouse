@@ -3,7 +3,8 @@
 Static checks of infra/compose/compose.yml, so CI catches a change that would undo a fix:
 - Leak A: role sessions don't mount uc-conf, where the admin token is;
 - Leak C: they don't share the jobs' Ivy cache (a replaced jar would run with the admin token);
-- Leak D: their network holds uc only, not Dagster or Postgres.
+- Leak D: their network holds uc only, not Dagster or Postgres, and is internal, so the
+  laptop's published ports (host.docker.internal) are out of reach too.
 """
 
 from pathlib import Path
@@ -61,5 +62,33 @@ def test_only_uc_shares_the_role_network(services: dict[str, Any]) -> None:
 
 def test_no_job_mounts_the_role_cache(services: dict[str, Any]) -> None:
     for name, service in services.items():
-        if name not in ROLE_SERVICES:
+        if name not in (*ROLE_SERVICES, "role-cache"):
             assert "ivy-cache-role" not in volume_sources(service), name
+
+
+def test_the_role_network_has_no_route_out() -> None:
+    """Leak D's bypass: on Docker Desktop, host.docker.internal reaches the laptop's ports."""
+    compose: dict[str, Any] = yaml.safe_load(COMPOSE.read_text())
+    assert compose["networks"]["role"] == {"internal": True}
+
+
+def test_the_cache_filler_holds_nothing_worth_taking(services: dict[str, Any]) -> None:
+    """role-cache is online, so it gets no token, no warehouse and no other service to reach."""
+    filler = services["role-cache"]
+    assert volume_sources(filler) == {"./spark", "ivy-cache-role"}
+    assert networks(filler) == {"role-cache"}
+    assert "environment" not in filler
+    sharing = {name for name, service in services.items() if "role-cache" in networks(service)}
+    assert sharing == {"role-cache"}
+
+
+def test_the_cache_filler_never_loads_what_a_role_wrote(services: dict[str, Any]) -> None:
+    """Leak E (audit 2026-12-08): a jar planted in ivy-cache-role ran in role-cache, online."""
+    command = " ".join(services["role-cache"]["command"])
+    assert "spark.jars.ivy=/tmp/ivy" in command
+    assert "spark.jars.ivy=/root/.ivy2.5.2" not in command
+
+
+def test_the_python_role_session_never_builds_the_jobs_image(services: dict[str, Any]) -> None:
+    """Building it here retagged the image, so the next twin-up recreated dagster-code."""
+    assert "build" not in services["python-role"]

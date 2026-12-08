@@ -83,8 +83,9 @@ Databricks prod, 2026-12-08 (PR #44 merged):
   DE 1,800, ES 2,397, NL 1,800.
 - The vault: the ES analyst is refused (`INSUFFICIENT_PERMISSIONS`); the auditor reads all 1,999
   rows (DE 600, ES 799, NL 600), still masked.
-- Not yet shown on prod: the vault's `MERGE` through the filter. In run `635528667409`,
-  `pii_vault` ran before `governance` set the filter; the next ingest run is the first one under it.
+- The vault's `MERGE` through the filter: ingest run `1025885581350163` (2026-12-08 18:57 UTC),
+  the first under it, inserted 0 rows and updated 1 (vault version 17). The vault still has
+  1,999 rows and 1,999 distinct customers, so the job sees every country.
 
 ## Consequences
 
