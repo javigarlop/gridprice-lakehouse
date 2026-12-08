@@ -37,6 +37,8 @@ services:
       # Signs tokens for the role users (make twin-sql-as), with the server's own key.
       - ./uc/Mint.java:/opt/uc-tools/Mint.java:ro
     mem_limit: 768m
+    # Also on the role network, the only service there besides the role sessions (audit Leak D).
+    networks: [default, role]
     healthcheck:
       # Up once the admin token is written; with authorization on, an anonymous call gets 401.
       test: ["CMD-SHELL", "test -s etc/conf/token.txt && wget -qO- http://localhost:8080/api/2.1/unity-catalog/catalogs 2>&1 | grep -qE '401|Unauthorized'"]
@@ -69,13 +71,16 @@ services:
     entrypoint: ["/opt/twin/with-uc-token.sh", "/opt/spark/bin/spark-submit"]
     command: ["smoke.py"]
 
-  # Sessions as a role (make twin-sql-as, make test-twin-roles). Not the spark or dagster-code
-  # services: those mount uc-conf, so a role's Spark session could read the admin token from
-  # /twin/uc-conf/token.txt and become admin (found by the governance audit, 2026-12-08). These
-  # have no uc-conf mount, and UC_TOKEN_FILE points nowhere, so with-uc-token.sh refuses to start
-  # without a role's UC_TOKEN. The warehouse is still mounted: UC OSS vends no credentials for
-  # local files, so Spark reads granted tables from the disk itself. Isolation is catalog-level
-  # only (ADR 0004, ADR 0012).
+  # Sessions as a role (make twin-sql-as, make test-twin-roles), kept apart from the jobs, which
+  # hold the admin token (governance audit, 2026-12-08; ADR 0012):
+  # - no uc-conf mount, and UC_TOKEN_FILE points nowhere, so with-uc-token.sh refuses to start
+  #   without a role's UC_TOKEN (Leak A: the admin token was a readable file);
+  # - their own Ivy cache, ivy-cache-role (Leak C: a role could replace a jar in the shared cache
+  #   that the admin jobs load, and run its code with the admin token);
+  # - only the role network, where uc is the one other service (Leak D: Dagster's API and Postgres
+  #   were reachable, so a role could launch or stop admin jobs).
+  # The warehouse is still mounted, read-write: UC OSS vends no credentials for local files, so
+  # Spark reads granted tables from the disk itself. Isolation is catalog-level only (Leak B).
   spark-role:
     image: spark:4.2.0-scala2.13-java21-python3-ubuntu
     profiles: [jobs]
@@ -87,11 +92,12 @@ services:
     volumes:
       - ./spark:/opt/twin:ro
       - ../../.twin/warehouse:/twin/warehouse
-      - ivy-cache:/root/.ivy2.5.2
+      - ivy-cache-role:/root/.ivy2.5.2
     environment: &role-env
       UC_URI: http://uc:8080
       UC_TOKEN_FILE: /nonexistent/no-admin-token-here
     mem_limit: 2g
+    networks: [role]
     entrypoint: ["/opt/twin/with-uc-token.sh"]
 
   # The same, in the Dagster image (Python, pytest, pyspark) for make test-twin-roles.
@@ -106,9 +112,10 @@ services:
     volumes:
       - ./spark:/opt/twin:ro
       - ../../.twin/warehouse:/twin/warehouse
-      - ivy-cache:/root/.ivy2.5.2
+      - ivy-cache-role:/root/.ivy2.5.2
     environment: *role-env
     mem_limit: 2560m
+    networks: [role]
     entrypoint: ["/opt/twin/with-uc-token.sh"]
 
   # Postgres for the tools' own state, one database per tool: Dagster now, Marquez in Phase 4.
@@ -214,5 +221,13 @@ volumes:
   uc-db:
   uc-conf:
   ivy-cache:
+  # The role sessions' own Spark package cache, never mounted where the admin token is.
+  ivy-cache-role:
   pg-data:
   dagster-storage:
+
+networks:
+  # The jobs, Dagster and Postgres stay on the default network. Role sessions get this one, which
+  # only uc shares with them.
+  default:
+  role:

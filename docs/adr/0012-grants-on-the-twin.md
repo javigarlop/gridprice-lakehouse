@@ -99,9 +99,10 @@ The `governance-auditor` (Phase 4 exit gate) found two ways around the grants on
   points to a missing file, so `with-uc-token.sh` refuses to start without a role's `UC_TOKEN`.
   The jobs keep the admin token.
 - **Leak B, accepted: the table files by path.** The warehouse is still mounted in role
-  sessions. UC OSS vends no credentials for local files, so Spark reads even a granted table from
-  the disk itself. With it, the analyst read the vault's Parquet files directly (2,000 rows,
-  unmasked; it needs the table's ID, which it can find by listing the folder). This is the
+  sessions, **read-write**. UC OSS vends no credentials for local files, so Spark reads even a
+  granted table from the disk itself. With it, the analyst read the vault's Parquet files
+  directly (2,000 rows, unmasked; it needs the table's ID, which it can find by listing the
+  folder). A role could also change or delete table files and Delta logs. This is the
   catalog-level limit below, now shown from a role session. On Databricks the files sit in cloud
   storage that only the platform can read. **Accepted:** the twin proves what the catalog allows
   through its API (Spark through UC, REST, DuckDB), not what the disk allows.
@@ -112,6 +113,28 @@ The `governance-auditor` (Phase 4 exit gate) found two ways around the grants on
 - `spark-role` without `UC_TOKEN` refuses to start.
 - `make test-twin-roles`: **40 passed**. That adds a check that `/twin/uc-conf` is absent and
   that the session's default token is a role's, plus a token-read attempt as each of the 4 roles.
+
+**A second audit (2026-12-08, after Leak A's fix)** found no way to the admin token or another
+role's token. It tried the mounts, the environment, `/proc`, the Spark config, the Docker socket,
+forged tokens, and UC's credential and SCIM APIs. It found two more routes around the grants:
+
+- **Leak C, fixed: the shared Ivy cache.** The `ivy-cache` volume holds the Delta and UC jars that
+  every Spark session loads. It was mounted read-write in the role services and in the jobs'
+  containers. A role could replace a jar, and the next admin run would run the role's code with
+  the admin token. **Fix:** the role services have their own cache, `ivy-cache-role`.
+- **Leak D, fixed: Dagster and Postgres on the same network.** From a role session, Dagster's
+  webserver (GraphQL, no login), its code server and Postgres were reachable. A role could launch
+  or stop admin jobs and read their logs; the logs held no PII, only customer IDs. **Fix:** the
+  role services are on their own network, `role`, which only `uc` shares with them.
+
+**Verified (2026-12-08):**
+- `tests/test_twin_compose.py` (in CI, 8 passed): the role services mount neither `uc-conf` nor
+  `ivy-cache`, have no admin token file to fall back on, and are only on `role`. Only `uc` shares
+  that network, and no job mounts `ivy-cache-role`.
+- A file written to the cache from `spark-role` doesn't appear in `dagster-code`'s cache.
+- `make test-twin-roles`: **44 passed**. The new tests: from a role session, `postgres`,
+  `dagster-webserver` and `dagster-code` don't resolve, and `uc` is reachable.
+- `make twin-smoke` (admin Spark, default network) passed after `uc` was recreated.
 
 ## Consequences
 
