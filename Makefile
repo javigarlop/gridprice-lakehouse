@@ -43,7 +43,7 @@ test-twin: twin-up ## Run the end-to-end re-delivery test on the twin (own catal
 		-v $(CURDIR)/tests:/opt/gridprice/tests:ro -v $(CURDIR)/pyproject.toml:/opt/gridprice/pyproject.toml:ro \
 		dagster-code python -m pytest -m integration -p no:cacheprovider tests/twin/test_redelivery.py
 
-test-twin-roles: twin-up ## Test what each role reads on the twin, in python-role (no admin token; needs make twin-grants; about 3 min)
+test-twin-roles: twin-up twin-role-cache ## Test what each role reads on the twin, in python-role (no admin token; needs make twin-grants; about 3 min)
 	engineer=$$($(TWIN_MINT) engineer@gridprice.test) && analyst=$$($(TWIN_MINT) analyst@gridprice.test) && \
 	auditor=$$($(TWIN_MINT) auditor@gridprice.test) && analyst_es=$$($(TWIN_MINT) analyst_es@gridprice.test) && \
 	$(TWIN) run --rm -w /opt/gridprice \
@@ -103,7 +103,12 @@ twin-grants: twin-up ## Create the twin's role users and make their grants match
 # write hangs in Delta's commit retries (ADR 0012), so the query gets a time limit.
 TWIN_MINT := $(TWIN) exec -T uc sh -c 'java -cp "$$(cat server/target/classpath)" /opt/uc-tools/Mint.java "$$0"'
 
-twin-sql-as: twin-up ## Spark SQL on the twin as a role (ROLE=analyst|engineer|auditor|analyst_es Q="SELECT ...")
+# The role sessions' network is internal (no internet; audit Leak D, ADR 0012), so their Spark
+# can't download its packages. This fills their own cache once; later runs exit at once.
+twin-role-cache: ## Fill the role sessions' Spark package cache (once; they run offline)
+	$(TWIN) run --rm -T role-cache
+
+twin-sql-as: twin-up twin-role-cache ## Spark SQL on the twin as a role (ROLE=analyst|engineer|auditor|analyst_es Q="SELECT ...")
 	@echo "$(ROLE)" | grep -Eqx 'engineer|analyst|auditor|analyst_es' || { echo "usage: make twin-sql-as ROLE=engineer|analyst|auditor|analyst_es Q=..." >&2; exit 2; }
 	@test -n "$(Q)" || { echo "usage: make twin-sql-as ROLE=$(ROLE) Q=\"SELECT ...\"" >&2; exit 2; }
 	token=$$($(TWIN_MINT) $(ROLE)@gridprice.test) && \

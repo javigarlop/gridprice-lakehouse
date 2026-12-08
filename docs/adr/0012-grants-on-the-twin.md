@@ -102,7 +102,8 @@ The `governance-auditor` (Phase 4 exit gate) found two ways around the grants on
   sessions, **read-write**. UC OSS vends no credentials for local files, so Spark reads even a
   granted table from the disk itself. With it, the analyst read the vault's Parquet files
   directly (2,000 rows, unmasked; it needs the table's ID, which it can find by listing the
-  folder). A role could also change or delete table files and Delta logs. This is the
+  folder). A role could also change or delete table files and Delta logs, and the streaming
+  checkpoints under `_pipelines/`, which would make the admin pipelines skip or replay data. This is the
   catalog-level limit below, now shown from a role session. On Databricks the files sit in cloud
   storage that only the platform can read. **Accepted:** the twin proves what the catalog allows
   through its API (Spark through UC, REST, DuckDB), not what the disk allows.
@@ -135,6 +136,69 @@ forged tokens, and UC's credential and SCIM APIs. It found two more routes aroun
 - `make test-twin-roles`: **44 passed**. The new tests: from a role session, `postgres`,
   `dagster-webserver` and `dagster-code` don't resolve, and `uc` is reachable.
 - `make twin-smoke` (admin Spark, default network) passed after `uc` was recreated.
+
+**A third audit (2026-12-08, after Leaks C and D's fix)** confirmed Leaks A and C closed, and
+Dagster and Postgres unreachable inside Docker. But Leak D had a way around the fix:
+
+- **Leak D through the laptop, fixed.** On Docker Desktop, any container reaches the ports the
+  laptop publishes on `127.0.0.1`, through `host.docker.internal` (192.168.65.254), whatever its
+  networks. From a role session, Dagster's webserver (3000) answered, and so would a run's Spark
+  UI (4041), with its kill links. The laptop's own Postgres servers (5432, 5433) were reachable
+  too. **Fix:** the `role` network is `internal`, with no route out. Spark then can't download
+  its packages there, so a separate `role-cache` service fills `ivy-cache-role` when it's empty
+  (`make twin-role-cache`, run before `twin-sql-as` and `test-twin-roles`). It has its own
+  network to Maven Central, no token, no warehouse, and runs no role code.
+
+**Verified (2026-12-08):**
+- `tests/test_twin_compose.py`: **10 passed**. New: `role` is `internal`, and `role-cache`
+  mounts only the Spark config and the role cache, on a network nothing else shares.
+- `make test-twin-roles`: **49 passed**. New: from a role session, `host.docker.internal` and
+  192.168.65.254 are unreachable on 3000, 4041, 8090, 5432 and 5433.
+- Offline from the cache, `make twin-sql-as ROLE=analyst_es` reads `customers_masked_es` (ES 798).
+- On an empty volume, the warm-up downloaded 44 jars; a second run skipped in 0.3 s.
+- `make twin-heartbeat` (admin, through `uc`) succeeded after the change.
+- **Applying it:** Compose recreated the `role` network but started `uc` with the old network's
+  ID (`network … not found`). `docker compose rm -sf uc` and `make twin-up` fixed it. `uc` then
+  wrote a new admin token, but `dagster-code` wasn't restarted (despite `restart: true`), so
+  it was restarted by hand. After a change to `uc`, check that `dagster-code` restarted too.
+
+**A fourth audit (2026-12-08, after the internal network)** found the `role` network sealed: from
+a role session only `uc:8080` answers, with no route to the laptop, the internet or the admin
+containers. Raw frames sent through `uc` were dropped. Leaks A and C stayed closed, and row
+filters held. One new route went through the cache filler:
+
+- **Leak E, fixed: poisoning the role cache.** `role-cache` is online, and through Docker Desktop
+  it reaches the laptop's ports, Dagster's UI among them. It resolved its packages from
+  `ivy-cache-role`, which the role sessions can write. A role could replace a jar in `cache/` and
+  empty `jars/`. The operator's next `make twin-sql-as` or `test-twin-roles` would then run
+  `role-cache`, which loaded the jar and ran the role's code online. The auditor reproduced it on
+  a copy of the volume: the planted code got HTTP 200 from Dagster's `/server_info`. **Fix:**
+  `role-cache` resolves into a fresh `/tmp/ivy` and only copies `jars/` and `cache/` out, so it
+  never loads anything a role wrote. A role can still plant a jar so that `role-cache` skips, but
+  that only breaks the role's own offline sessions.
+- **Also fixed:** `python-role` shared the Dagster services' build settings, so running it could
+  rebuild and retag the image that `dagster-code` runs. It now names the image and never builds
+  (`pull_policy: never`).
+
+**Verified (2026-12-08):**
+- `tests/test_twin_compose.py`: **12 passed**. New: `role-cache` resolves into `/tmp/ivy`, never
+  the shared cache, and `python-role` has no build settings.
+- `make test-twin-roles`: **49 passed**. `make twin-up` recreated nothing.
+
+**A fifth audit (2026-12-08) found no FAIL.** It replayed Leak E against the fix with a jar that
+runs code when Spark starts. A control run, with the jar forced onto the classpath, reached
+Dagster (HTTP 200), so any load would have been seen. It tried four ways to plant the jar:
+1. Every cached jar replaced and `jars/` emptied: `role-cache` refilled cleanly from Maven Central,
+   and the planted code never ran.
+2. Symlinks for `jars/` and `cache/`: removed and replaced, never read.
+3. A planted `ivysettings.xml`, `local/` and a poisoned repository: ignored, since Spark sets Ivy
+   up itself from `spark.jars.ivy=/tmp/ivy`.
+4. A real `.jar` left in `jars/`: `role-cache` skipped and loaded nothing (the accepted residual).
+
+An offline role session resolved its packages from a refilled cache. The `role` network
+reached only `uc:8080`, no role container held another token, and the test suites passed
+(12 and 49). **Verdict: the twin passes role isolation and row filters for the Phase 4 exit
+gate, at the catalog level, with Leak B accepted.**
 
 ## Consequences
 

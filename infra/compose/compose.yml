@@ -78,7 +78,10 @@ services:
   # - their own Ivy cache, ivy-cache-role (Leak C: a role could replace a jar in the shared cache
   #   that the admin jobs load, and run its code with the admin token);
   # - only the role network, where uc is the one other service (Leak D: Dagster's API and Postgres
-  #   were reachable, so a role could launch or stop admin jobs).
+  #   were reachable, so a role could launch or stop admin jobs). It is internal, with no route
+  #   out: Docker Desktop otherwise lets any container reach the laptop's published ports through
+  #   host.docker.internal, Dagster's UI among them. So Spark can't download its packages here;
+  #   role-cache fills ivy-cache-role first (make twin-role-cache).
   # The warehouse is still mounted, read-write: UC OSS vends no credentials for local files, so
   # Spark reads granted tables from the disk itself. Isolation is catalog-level only (Leak B).
   spark-role:
@@ -100,9 +103,38 @@ services:
     networks: [role]
     entrypoint: ["/opt/twin/with-uc-token.sh"]
 
+  # Fills ivy-cache-role with the jars spark-defaults.conf asks for, when it's empty, since the
+  # role sessions are offline (make twin-role-cache). No token, no warehouse. Its own network
+  # reaches the internet (Maven Central), and through Docker Desktop the laptop's ports, so it
+  # must never run role code: roles can write ivy-cache-role, so Spark resolves into a fresh
+  # /tmp/ivy and only copies the result out (audit Leak E: a jar planted in the shared cache ran
+  # here, online). A role can still make it skip by planting a jar; that breaks only its own
+  # offline sessions.
+  role-cache:
+    image: spark:4.2.0-scala2.13-java21-python3-ubuntu
+    profiles: [jobs]
+    user: "0"
+    working_dir: /tmp
+    volumes:
+      - ./spark:/opt/twin:ro
+      - ivy-cache-role:/root/.ivy2.5.2
+    networks: [role-cache]
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        ls /root/.ivy2.5.2/jars/*.jar >/dev/null 2>&1 && exit 0;
+        packages=$$(sed -n 's/^spark\.jars\.packages[[:space:]]*//p' /opt/twin/spark-defaults.conf) &&
+        /opt/spark/bin/spark-sql --packages "$$packages"
+        --conf spark.jars.ivy=/tmp/ivy -e "SELECT 'role cache filled'" &&
+        rm -rf /root/.ivy2.5.2/jars /root/.ivy2.5.2/cache &&
+        cp -a /tmp/ivy/jars /tmp/ivy/cache /root/.ivy2.5.2/
+
   # The same, in the Dagster image (Python, pytest, pyspark) for make test-twin-roles.
   python-role:
-    <<: *dagster
+    # The image dagster-code runs, never built here: with the shared build settings, running
+    # this rebuilt the image, so the next make twin-up recreated dagster-code (and killed a run).
+    image: gridprice-twin/dagster:1.13.31
+    pull_policy: never
     profiles: [jobs]
     user: "0"
     init: true
@@ -228,6 +260,9 @@ volumes:
 
 networks:
   # The jobs, Dagster and Postgres stay on the default network. Role sessions get this one, which
-  # only uc shares with them.
+  # only uc shares with them, with no route out (audit Leak D).
   default:
   role:
+    internal: true
+  # role-cache's way to Maven Central, shared with nothing else.
+  role-cache:
