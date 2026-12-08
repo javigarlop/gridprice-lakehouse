@@ -2,9 +2,9 @@
 
 The twin's counterpart of the Databricks role checks (ADR 0009): the grants from
 ``governance/oss/grants.yml`` (make twin-grants), queried as each role's user. Runs on the
-twin's own catalog, read-only, in the dagster-code image (make test-twin-roles). Each role's
-token comes from the environment (``TWIN_TOKEN_<ROLE>``), signed by Mint.java in the uc
-container.
+twin's own catalog, read-only, in the python-role service, which has no admin token
+(make test-twin-roles; ADR 0012, audit 2026-12-08). Each role's token comes from the
+environment (``TWIN_TOKEN_<ROLE>``), signed by Mint.java in the uc container.
 
 Reads only. A refused write doesn't fail, it hangs in Delta's commit retries and leaves files
 behind (ADR 0012), so writes were checked once by the probe, not on every run.
@@ -20,6 +20,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -59,6 +60,12 @@ spark = (SparkSession.builder.appName("role-check")
          .config("spark.sql.catalog.gridprice_twin.token", token).getOrCreate())
 spark.sparkContext.setLogLevel("ERROR")
 result = {}
+# Leak A of the 2026-12-08 audit: a role's session read the admin token as a file.
+try:
+    spark.read.text("/twin/uc-conf/token.txt").count()
+    result["admin_token_file"] = "read"
+except Exception as error:
+    result["admin_token_file"] = "refused"
 for table in tables:
     try:
         result[table] = {"rows": spark.table(table).count()}
@@ -128,3 +135,15 @@ def test_the_vault_and_its_masked_copy_have_the_same_customers(
 ) -> None:
     engineer = results["engineer"]
     assert engineer["pii.customer_vault"]["rows"] == engineer["marts.customers_masked"]["rows"]
+
+
+def test_the_session_container_holds_no_admin_token() -> None:
+    """Leak A (audit 2026-12-08): the admin token was a readable file in role sessions."""
+    assert not Path("/twin/uc-conf").exists(), "role sessions must not mount uc-conf"
+    defaults = Path("/opt/spark/conf/spark-defaults.conf").read_text()
+    assert TOKENS["analyst"] in defaults, "the session's default token should be the analyst's"
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_no_role_can_read_the_admin_token(results: dict[str, dict[str, Any]], role: str) -> None:
+    assert results[role]["admin_token_file"] == "refused"  # noqa: S105 - an outcome, not a secret
