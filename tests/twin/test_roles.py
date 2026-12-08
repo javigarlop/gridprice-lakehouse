@@ -18,6 +18,7 @@ and two JVMs together don't fit in the container (see test_redelivery).
 
 import json
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -147,3 +148,20 @@ def test_the_session_container_holds_no_admin_token() -> None:
 @pytest.mark.parametrize("role", ROLES)
 def test_no_role_can_read_the_admin_token(results: dict[str, dict[str, Any]], role: str) -> None:
     assert results[role]["admin_token_file"] == "refused"  # noqa: S105 - an outcome, not a secret
+
+
+@pytest.mark.parametrize(
+    ("host", "port"), [("postgres", 5432), ("dagster-webserver", 3000), ("dagster-code", 4000)]
+)
+def test_a_role_session_cannot_reach_dagster_or_postgres(host: str, port: int) -> None:
+    """Leak D (audit 2026-12-08): Dagster's API could launch admin jobs; Postgres held its runs.
+
+    Off the default network, the name doesn't even resolve.
+    """
+    with pytest.raises(socket.gaierror):
+        socket.create_connection((host, port), timeout=5).close()
+
+
+def test_a_role_session_can_reach_unity_catalog() -> None:
+    """The control for the test above: the role network still has uc."""
+    socket.create_connection(("uc", 8080), timeout=5).close()
