@@ -73,7 +73,18 @@ Databricks dev, 2026-12-08 (deployed from `phase4/row-filters`):
 - `make dbt-dev CMD="test -s monthly_bill"`: PASS=8. `make contracts-dev` on
   `marts_monthly_bill.odcs.yaml`: 47 checks passed.
 
-Databricks prod: to be added after the merge.
+Databricks prod, 2026-12-08 (PR #44 merged):
+
+- Ingest run `635528667409` (`--only pii_vault,governance`) applied `row_filters.sql`:
+  `country_access` holds 4 `*` principals and 1 `ES`. `make dbt-prod` rebuilt the bill with its
+  filter: PASS=50 WARN=1 (the Gold source-freshness anomaly, unrelated). Both tables are listed
+  in `information_schema.row_filters`.
+- The bill by role: the ES analyst reads ES 2,397 rows only; the analyst and the engineer read
+  DE 1,800, ES 2,397, NL 1,800.
+- The vault: the ES analyst is refused (`INSUFFICIENT_PERMISSIONS`); the auditor reads all 1,999
+  rows (DE 600, ES 799, NL 600), still masked.
+- Not yet shown on prod: the vault's `MERGE` through the filter. In run `635528667409`,
+  `pii_vault` ran before `governance` set the filter; the next ingest run is the first one under it.
 
 ## Consequences
 
