@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Give a governance role's service principal a short-lived OAuth secret, and save it as the CLI
 # profile gridprice-<role> in ~/.databrickscfg, so queries can run as that role (ADR 0009).
-# Usage: role-profile.sh analyst|engineer|auditor   (LIFETIME_DAYS, default 7)
+# Usage: role-profile.sh analyst|engineer|auditor|analyst-es   (LIFETIME_DAYS, default 7)
 #
 # The secret goes from the CLI's JSON straight into the config file: it is never printed or
 # kept in a shell variable. Each run adds one more valid secret; it expires on its own, and
 # old ones can be deleted (the script lists them). The profile stays on this machine only.
 set -euo pipefail
 
-role=${1:?usage: role-profile.sh analyst|engineer|auditor}
-[[ $role =~ ^(analyst|engineer|auditor)$ ]] || { echo "unknown role: $role" >&2; exit 2; }
+role=${1:?usage: role-profile.sh analyst|engineer|auditor|analyst-es}
+[[ $role =~ ^(analyst|engineer|auditor|analyst-es)$ ]] || { echo "unknown role: $role" >&2; exit 2; }
 profile=${DATABRICKS_PROFILE:-gridprice}
 name=gridprice-$role
 lifetime_days=${LIFETIME_DAYS:-7}

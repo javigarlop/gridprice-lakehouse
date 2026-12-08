@@ -10,6 +10,17 @@
 --   so the first and last month are partial: days_billed says how many.
 -- - Money: summed exact (DECIMAL), rounded to cents once per bill, and the total is the sum of
 --   the two rounded parts, so a bill always adds up.
+-- - Country: the customer's, from Silver (customers move only within their country). On
+--   Databricks a row filter on it shows each role its countries only (ADR 0014); dbt sets it in
+--   the CREATE statement, so the rebuilt table is never readable unfiltered. The twin has no row
+--   filters (UC OSS) and builds per-country tables instead (models/masked).
+
+{{ config(
+    row_filter=(
+        {'function': target.database ~ '.governance.filter_by_country', 'columns': ['country_code']}
+        if target.type == 'databricks' else none
+    )
+) }}
 
 with readings as (
     select
@@ -70,6 +81,12 @@ standing as (
     group by customer_id, billing_month
 ),
 
+country as (
+    select customer_id, max(country_code) as country_code
+    from {{ source('silver', 'customers') }}
+    group by customer_id
+),
+
 bill as (
     select
         coalesce(energy.customer_id, standing.customer_id) as customer_id,
@@ -88,7 +105,8 @@ bill as (
 )
 
 select
-    cast(customer_id as string) as customer_id,
+    cast(bill.customer_id as string) as customer_id,
+    cast(country.country_code as string) as country_code,
     cast(billing_month as date) as billing_month,
     cast(days_billed as int) as days_billed,
     cast(readings as bigint) as readings,
@@ -100,3 +118,4 @@ select
     cast(energy_cost_eur + standing_charge_eur as decimal(12, 2)) as total_eur,
     readings_without_cost = 0 as is_complete
 from bill
+left join country on bill.customer_id = country.customer_id

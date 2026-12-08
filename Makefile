@@ -45,10 +45,11 @@ test-twin: twin-up ## Run the end-to-end re-delivery test on the twin (own catal
 
 test-twin-roles: twin-up ## Test what each role reads on the twin (needs make twin-grants; about 3 min)
 	engineer=$$($(TWIN_MINT) engineer@gridprice.test) && analyst=$$($(TWIN_MINT) analyst@gridprice.test) && \
-	auditor=$$($(TWIN_MINT) auditor@gridprice.test) && \
+	auditor=$$($(TWIN_MINT) auditor@gridprice.test) && analyst_es=$$($(TWIN_MINT) analyst_es@gridprice.test) && \
 	$(TWIN) run --rm -w /opt/gridprice \
 		-v $(CURDIR)/tests:/opt/gridprice/tests:ro -v $(CURDIR)/pyproject.toml:/opt/gridprice/pyproject.toml:ro \
 		-e TWIN_TOKEN_ENGINEER="$$engineer" -e TWIN_TOKEN_ANALYST="$$analyst" -e TWIN_TOKEN_AUDITOR="$$auditor" \
+		-e TWIN_TOKEN_ANALYST_ES="$$analyst_es" \
 		dagster-code python -m pytest -m integration -p no:cacheprovider tests/twin/test_roles.py
 
 test-databricks: ## Run the tests that use Databricks Connect on serverless (profile $(DATABRICKS_PROFILE))
@@ -102,8 +103,8 @@ twin-grants: twin-up ## Create the twin's role users and make their grants match
 # write hangs in Delta's commit retries (ADR 0012), so the query gets a time limit.
 TWIN_MINT := $(TWIN) exec -T uc sh -c 'java -cp "$$(cat server/target/classpath)" /opt/uc-tools/Mint.java "$$0"'
 
-twin-sql-as: twin-up ## Spark SQL on the twin as a role (ROLE=analyst|engineer|auditor Q="SELECT ...")
-	@echo "$(ROLE)" | grep -Eqx 'engineer|analyst|auditor' || { echo "usage: make twin-sql-as ROLE=engineer|analyst|auditor Q=..." >&2; exit 2; }
+twin-sql-as: twin-up ## Spark SQL on the twin as a role (ROLE=analyst|engineer|auditor|analyst_es Q="SELECT ...")
+	@echo "$(ROLE)" | grep -Eqx 'engineer|analyst|auditor|analyst_es' || { echo "usage: make twin-sql-as ROLE=engineer|analyst|auditor|analyst_es Q=..." >&2; exit 2; }
 	@test -n "$(Q)" || { echo "usage: make twin-sql-as ROLE=$(ROLE) Q=\"SELECT ...\"" >&2; exit 2; }
 	token=$$($(TWIN_MINT) $(ROLE)@gridprice.test) && \
 	$(TWIN) run --rm -w /tmp -e UC_TOKEN="$$token" --entrypoint /opt/twin/with-uc-token.sh spark \
@@ -320,7 +321,7 @@ ci-identity: ## Create the gridprice-ci service principal that GitHub Actions si
 roles: ## Create the engineer, analyst and auditor service principals (governance roles)
 	infra/databricks/roles.sh
 
-role-profile: ## Save a CLI profile that signs in as a role (ROLE=analyst|engineer|auditor; 7-day secret)
+role-profile: ## Save a CLI profile that signs in as a role (ROLE=analyst|engineer|auditor|analyst-es; 7-day secret)
 	infra/databricks/role-profile.sh $(ROLE)
 
 sql-as: ## Run SQL as a role (ROLE=analyst SQL='SELECT ...'); needs make role-profile first

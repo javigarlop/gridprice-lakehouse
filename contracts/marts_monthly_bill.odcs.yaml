@@ -45,6 +45,12 @@ schema:
       - name: customer_id
         logicalType: string
         required: true
+      - name: country_code
+        description: The customer's country; on Databricks a row filter shows each role its countries only.
+        logicalType: string
+        required: true
+        logicalTypeOptions:
+          pattern: ^(ES|NL|DE)$
       - name: billing_month
         description: First day of the calendar month, local time.
         logicalType: date
