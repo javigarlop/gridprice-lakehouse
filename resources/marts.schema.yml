@@ -4,8 +4,12 @@ resources:
       catalog_name: ${var.catalog}
       name: marts
       comment: dbt marts and seeds built on Gold (dbt/); the analyst-facing layer
-      # The analyst reads the marts and nothing else (USE CATALOG comes from make roles).
+      # The analysts read the marts and nothing else (USE CATALOG comes from make roles).
       # SELECT on the schema covers every table dbt builds in it, today's and future ones.
+      # The ES analyst gets the same grant; the bill's row filter shows it Spain's rows only
+      # (governance/databricks/row_filters.sql, ADR 0014).
       grants:
         - principal: ${var.analyst_principal}
+          privileges: [USE_SCHEMA, SELECT]
+        - principal: ${var.analyst_es_principal}
           privileges: [USE_SCHEMA, SELECT]

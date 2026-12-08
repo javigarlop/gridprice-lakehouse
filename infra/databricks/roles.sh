@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Make sure the three governance roles exist as service principals, and print their
-# application IDs.
+# Make sure the governance roles exist as service principals, and print their application IDs:
+# engineer, analyst, auditor (ADR 0009) and analyst-es, an analyst of Spain's rows only (ADR 0014).
 #
 # Unity Catalog grants only to account-level principals. Free Edition has no account console,
 # and a group made in the workspace is workspace-local: GRANT fails with
@@ -29,7 +29,7 @@ matches = [sp for sp in json.load(sys.stdin) if sp.get("displayName") == sys.arg
 print(matches[0]["id"], matches[0]["applicationId"]) if matches else None' "$1"
 }
 
-for role in engineer analyst auditor; do
+for role in engineer analyst auditor analyst-es; do
   name=gridprice-$role
   ids=$(lookup "$name")
   if [[ -z $ids ]]; then

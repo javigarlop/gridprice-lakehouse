@@ -36,6 +36,10 @@ variables:
     description: Application ID of the gridprice-auditor role (make roles, ADR 0009)
     lookup:
       service_principal: gridprice-auditor
+  analyst_es_principal:
+    description: Application ID of the gridprice-analyst-es role, an analyst of Spain's rows only (ADR 0014)
+    lookup:
+      service_principal: gridprice-analyst-es
 
 targets:
   # Not `mode: development`: that mode prefixes schema names with the developer's

@@ -9,6 +9,7 @@ from gridprice.governance.twin_grants import Config, Grants, apply, changes, loa
 
 REPO = Path(__file__).resolve().parents[1]
 E, A, U = "engineer@gridprice.test", "analyst@gridprice.test", "auditor@gridprice.test"
+ES = "analyst_es@gridprice.test"
 
 
 class FakeUC:
@@ -45,7 +46,7 @@ class FakeUC:
 
 def test_the_repo_file_loads_with_the_adr_0012_grants() -> None:
     config = load(REPO / "governance" / "oss" / "grants.yml")
-    assert config.users == {"engineer": E, "analyst": A, "auditor": U}
+    assert config.users == {"engineer": E, "analyst": A, "auditor": U, "analyst_es": ES}
     assert config.grants[("catalog", "gridprice_twin")][E] == {
         "USE CATALOG",
         "USE SCHEMA",
@@ -54,7 +55,10 @@ def test_the_repo_file_loads_with_the_adr_0012_grants() -> None:
     assert config.grants[("schema", "gridprice_twin.marts")] == {
         A: {"USE SCHEMA", "SELECT"},
         U: {"USE SCHEMA"},
+        ES: {"USE SCHEMA"},
     }
+    # The ES analyst reads Spain's masked customers only: the twin has no row filters.
+    assert config.grants[("table", "gridprice_twin.marts.customers_masked_es")] == {ES: {"SELECT"}}
     # On pii, the auditor reads the erasure trail only, never the vault: the twin has no masks.
     pii = {name: grants for (_, name), grants in config.grants.items() if ".pii" in name}
     assert pii == {

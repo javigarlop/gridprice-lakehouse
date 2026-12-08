@@ -14,6 +14,7 @@ users:
   engineer: engineer@gridprice.test
   analyst: analyst@gridprice.test
   auditor: auditor@gridprice.test
+  analyst_es: analyst_es@gridprice.test
 
 grants:
   # Everything, read-only, inherited by every schema and table, future ones included: the
@@ -22,12 +23,19 @@ grants:
     engineer: [USE CATALOG, USE SCHEMA, SELECT]
     analyst: [USE CATALOG]
     auditor: [USE CATALOG]
+    analyst_es: [USE CATALOG]
 
   # The analyst reads the marts: the bill, and on the twin the masked tables (ADR 0004).
   # The auditor may only enter the schema; its one table is granted below.
   schema gridprice_twin.marts:
     analyst: [USE SCHEMA, SELECT]
     auditor: [USE SCHEMA]
+    analyst_es: [USE SCHEMA]
+
+  # The ES analyst: on Databricks, the marts through the row filter by country (ADR 0014). UC OSS
+  # has no row filters, so here it reads Spain's masked customers only, a table per country.
+  table gridprice_twin.marts.customers_masked_es:
+    analyst_es: [SELECT]
 
   # The auditor's view of the vault. On Databricks it reads pii.customer_vault through column
   # masks; the twin has no masks, so it reads the dbt table with the same masked values.

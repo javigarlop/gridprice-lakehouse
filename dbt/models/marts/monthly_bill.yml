@@ -20,6 +20,14 @@ models:
       - name: customer_id
         data_type: string
         data_tests: [not_null]
+      - name: country_code
+        description: The customer's country (ES, NL, DE); the Databricks row filter's column (ADR 0014)
+        data_type: string
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [ES, NL, DE]
       - name: billing_month
         description: First day of the calendar month, local time
         data_type: date
@@ -64,9 +72,9 @@ unit_tests:
           - {customer_id: null, local_date: 2026-11-02, consumption_kwh: 9.0, energy_cost_eur: null, cost_status: meter_unknown}
       - input: source('silver', 'customers')
         rows:
-          - {customer_id: C1, tariff_id: T1, valid_from: 2026-01-01, valid_to: 2026-11-02}
-          - {customer_id: C1, tariff_id: T2, valid_from: 2026-11-02, valid_to: null}
-          - {customer_id: C2, tariff_id: T1, valid_from: 2026-01-01, valid_to: null}
+          - {customer_id: C1, country_code: ES, tariff_id: T1, valid_from: 2026-01-01, valid_to: 2026-11-02}
+          - {customer_id: C1, country_code: ES, tariff_id: T2, valid_from: 2026-11-02, valid_to: null}
+          - {customer_id: C2, country_code: NL, tariff_id: T1, valid_from: 2026-01-01, valid_to: null}
       - input: source('silver', 'tariffs')
         rows:
           - {tariff_id: T1, standing_charge_eur_month: 30.0, valid_from: 2026-01-01, valid_to: null}
@@ -74,6 +82,6 @@ unit_tests:
     expect:
       rows:
         # 30/30 + 60/30 = 3.00
-        - {customer_id: C1, billing_month: 2026-11-01, days_billed: 2, readings: 2, readings_without_cost: 1, consumption_kwh: 3.5, kwh_without_cost: 2.0, energy_cost_eur: 0.30, standing_charge_eur: 3.00, total_eur: 3.30, is_complete: false}
+        - {customer_id: C1, country_code: ES, billing_month: 2026-11-01, days_billed: 2, readings: 2, readings_without_cost: 1, consumption_kwh: 3.5, kwh_without_cost: 2.0, energy_cost_eur: 0.30, standing_charge_eur: 3.00, total_eur: 3.30, is_complete: false}
         # 2 × 30/30 = 2.00
-        - {customer_id: C2, billing_month: 2026-11-01, days_billed: 2, readings: 0, readings_without_cost: 0, consumption_kwh: 0.0, kwh_without_cost: 0.0, energy_cost_eur: 0.00, standing_charge_eur: 2.00, total_eur: 2.00, is_complete: true}
+        - {customer_id: C2, country_code: NL, billing_month: 2026-11-01, days_billed: 2, readings: 0, readings_without_cost: 0, consumption_kwh: 0.0, kwh_without_cost: 0.0, energy_cost_eur: 0.00, standing_charge_eur: 2.00, total_eur: 2.00, is_complete: true}

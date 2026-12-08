@@ -26,7 +26,7 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
-ROLES = ("engineer", "analyst", "auditor")
+ROLES = ("engineer", "analyst", "auditor", "analyst_es")
 TOKENS = {role: os.environ.get(f"TWIN_TOKEN_{role.upper()}", "") for role in ROLES}
 if not all(TOKENS.values()):
     pytest.skip("no role tokens: run make test-twin-roles", allow_module_level=True)
@@ -47,6 +47,8 @@ ALLOWED = {
     "engineer": set(TABLES),
     "analyst": {"marts.monthly_bill", "marts.customers_masked", "marts.customers_masked_es"},
     "auditor": {"marts.customers_masked", "pii.erasure_audit", "pii.erased_customers"},
+    # The twin's counterpart of the Databricks row filter by country (ADR 0014).
+    "analyst_es": {"marts.customers_masked_es"},
 }
 
 PROBE = """
