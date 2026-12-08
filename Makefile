@@ -43,14 +43,14 @@ test-twin: twin-up ## Run the end-to-end re-delivery test on the twin (own catal
 		-v $(CURDIR)/tests:/opt/gridprice/tests:ro -v $(CURDIR)/pyproject.toml:/opt/gridprice/pyproject.toml:ro \
 		dagster-code python -m pytest -m integration -p no:cacheprovider tests/twin/test_redelivery.py
 
-test-twin-roles: twin-up ## Test what each role reads on the twin (needs make twin-grants; about 3 min)
+test-twin-roles: twin-up ## Test what each role reads on the twin, in python-role (no admin token; needs make twin-grants; about 3 min)
 	engineer=$$($(TWIN_MINT) engineer@gridprice.test) && analyst=$$($(TWIN_MINT) analyst@gridprice.test) && \
 	auditor=$$($(TWIN_MINT) auditor@gridprice.test) && analyst_es=$$($(TWIN_MINT) analyst_es@gridprice.test) && \
 	$(TWIN) run --rm -w /opt/gridprice \
 		-v $(CURDIR)/tests:/opt/gridprice/tests:ro -v $(CURDIR)/pyproject.toml:/opt/gridprice/pyproject.toml:ro \
 		-e TWIN_TOKEN_ENGINEER="$$engineer" -e TWIN_TOKEN_ANALYST="$$analyst" -e TWIN_TOKEN_AUDITOR="$$auditor" \
-		-e TWIN_TOKEN_ANALYST_ES="$$analyst_es" \
-		dagster-code python -m pytest -m integration -p no:cacheprovider tests/twin/test_roles.py
+		-e TWIN_TOKEN_ANALYST_ES="$$analyst_es" -e UC_TOKEN="$$analyst" \
+		python-role python -m pytest -m integration -p no:cacheprovider tests/twin/test_roles.py
 
 test-databricks: ## Run the tests that use Databricks Connect on serverless (profile $(DATABRICKS_PROFILE))
 	uv run pytest -m databricks
@@ -107,7 +107,7 @@ twin-sql-as: twin-up ## Spark SQL on the twin as a role (ROLE=analyst|engineer|a
 	@echo "$(ROLE)" | grep -Eqx 'engineer|analyst|auditor|analyst_es' || { echo "usage: make twin-sql-as ROLE=engineer|analyst|auditor|analyst_es Q=..." >&2; exit 2; }
 	@test -n "$(Q)" || { echo "usage: make twin-sql-as ROLE=$(ROLE) Q=\"SELECT ...\"" >&2; exit 2; }
 	token=$$($(TWIN_MINT) $(ROLE)@gridprice.test) && \
-	$(TWIN) run --rm -w /tmp -e UC_TOKEN="$$token" --entrypoint /opt/twin/with-uc-token.sh spark \
+	$(TWIN) run --rm -e UC_TOKEN="$$token" spark-role \
 		timeout 180 /opt/spark/bin/spark-sql --conf spark.sql.catalogImplementation=in-memory -e "$(Q)"
 
 # The twin's counterpart of the two GitHub workflows' uploads to the prod Volume, with the same

@@ -86,6 +86,33 @@ and the warehouse's table files deleted (catalog backed up first), then rebuilt 
 | Manual checks (`make twin-sql-as`) | Analyst reads the bills, vault refused; auditor reads `customers_masked`, bills refused; engineer reads the vault in clear text |
 | `make test-twin-roles` | **21 passed**: 3 roles × 6 tables allowed or refused with HTTP 403, masked tables with no clear name, email or date of birth, vault and masked copy the same size |
 
+## Audit (2026-12-08): role sessions could read the admin token
+
+The `governance-auditor` (Phase 4 exit gate) found two ways around the grants on the twin.
+
+- **Leak A, fixed: the admin token as a file.** `make twin-sql-as` ran in the `spark` service
+  and `make test-twin-roles` in `dagster-code`. Both mount `uc-conf` for the jobs, so a role
+  session could read `/twin/uc-conf/token.txt`. As the analyst, `SELECT * FROM
+  text.\`/twin/uc-conf/token.txt\`` returned the admin token. A new session with it read all 1,999
+  vault rows in clear. **Fix:** role sessions run in their own services, `spark-role` and
+  `python-role` (`infra/compose/compose.yml`), which don't mount `uc-conf`. `UC_TOKEN_FILE`
+  points to a missing file, so `with-uc-token.sh` refuses to start without a role's `UC_TOKEN`.
+  The jobs keep the admin token.
+- **Leak B, accepted: the table files by path.** The warehouse is still mounted in role
+  sessions. UC OSS vends no credentials for local files, so Spark reads even a granted table from
+  the disk itself. With it, the analyst read the vault's Parquet files directly (2,000 rows,
+  unmasked; it needs the table's ID, which it can find by listing the folder). This is the
+  catalog-level limit below, now shown from a role session. On Databricks the files sit in cloud
+  storage that only the platform can read. **Accepted:** the twin proves what the catalog allows
+  through its API (Spark through UC, REST, DuckDB), not what the disk allows.
+
+**Verified (2026-12-08):**
+- In `spark-role` as the analyst, the token read fails with `PATH_NOT_FOUND …
+  /twin/uc-conf/token.txt`, and `marts.customers_masked` is still readable (1,998 rows).
+- `spark-role` without `UC_TOKEN` refuses to start.
+- `make test-twin-roles`: **40 passed**. That adds a check that `/twin/uc-conf` is absent and
+  that the session's default token is a role's, plus a token-read attempt as each of the 4 roles.
+
 ## Consequences
 
 - **An older twin must be rebuilt once**: a catalog made before this change has no owners,
@@ -97,7 +124,7 @@ and the warehouse's table files deleted (catalog backed up first), then rebuilt 
 - **Clients read the token once, at container start.** If `uc` is recreated with a new key,
   the containers using it must restart too (`depends_on … restart: true`). Restarting
   `dagster-code` kills a run in progress.
-- **Catalog-level isolation only**, as ADR 0004 says: any process that can see
+- **Catalog-level isolation only**, as ADR 0004 says (and Leak B above shows): any process that can see
   `.twin/warehouse/` reads the files without a grant. A refused write can still leave files
   there. README, CV and `governance-auditor` claims about the twin must say this.
 - **Table grants on dbt models survive rebuilds**, and schema grants reach new tables, so no
