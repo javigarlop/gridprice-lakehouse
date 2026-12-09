@@ -18,6 +18,7 @@ from pathlib import Path
 
 import dagster as dg
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 from twin_uc import CATALOG, ensure_schema
 
 from gridprice.lineage import LANDING_PREFIX, declared_events, send
@@ -170,20 +171,31 @@ def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.Materia
             )
         if returncode != 0:
             raise dg.Failure(f"spark-pipelines run of {name} failed", metadata={"output": output})
+    started = time.monotonic()
     send_declared_lineage(context)
+    context.log.info(f"timing: declared lineage {time.monotonic() - started:.0f} s")
 
+    started = time.monotonic()
     spark = SparkSession.builder.appName("pipeline-counts").getOrCreate()
+    context.log.info(f"timing: counts session {time.monotonic() - started:.0f} s")
+    started = time.monotonic()
     try:
         for spec in SPECS:
             name = ".".join([CATALOG, *spec.key.path])
             df = spark.table(name)
-            metadata: dict[str, str | int] = {"table": name, "rows": df.count()}
-            # Gold has no _source_file: its rows come from several Silver tables.
+            # One pass per table: the row count and, where there is one, the distinct source
+            # files (Gold has no _source_file: its rows come from several Silver tables).
+            counts = [F.count(F.lit(1)).alias("rows")]
             if "_source_file" in df.columns:
-                metadata["files"] = df.select("_source_file").distinct().count()
+                counts.append(F.countDistinct("_source_file").alias("files"))
+            row = df.agg(*counts).first()
+            metadata: dict[str, str | int] = (
+                {"table": name, **row.asDict()} if row else {"table": name}
+            )
             yield dg.MaterializeResult(asset_key=spec.key, metadata=metadata)
     finally:
         spark.stop()
+    context.log.info(f"timing: row counts {time.monotonic() - started:.0f} s")
 
 
 # One job, like the Databricks ingest job: the pipeline, then the vault after Bronze customers
