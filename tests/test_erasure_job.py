@@ -214,3 +214,68 @@ def test_main_erases_with_a_purge(monkeypatch: pytest.MonkeyPatch) -> None:
         Path("/Volumes/gridprice_dev/landing/raw"),
         purge=True,
     )
+
+
+def _vacuum_spark(vacuumable: list[Row], *, left: int = 0) -> MagicMock:
+    """A session whose VACUUM history and DRY RUN answer like Databricks would."""
+    spark = MagicMock()
+    spark.catalog.tableExists.return_value = True
+
+    def sql(statement: str) -> MagicMock:
+        result = MagicMock()
+        if "FROM gridprice_dev.pii.erasure_requests AS r" in statement:
+            result.collect.return_value = vacuumable
+        elif statement.startswith("DESCRIBE HISTORY"):
+            result.collect.return_value = [Row(version=9)]
+        elif "'VACUUM END'" in statement:
+            result.collect.return_value = [Row(files="12")]
+        elif statement.endswith("DRY RUN"):
+            result.collect.return_value = [Row(path=f"part-{i}") for i in range(left)]
+        return result
+
+    spark.sql.side_effect = sql
+    return spark
+
+
+def test_vacuum_waits_for_the_retention_window_after_the_last_erase() -> None:
+    spark = _vacuum_spark([])
+    assert flow.vacuum(spark, "gridprice_dev") == []
+    (query,) = _statements(spark)
+    assert f"<= current_timestamp() - INTERVAL {flow.RETENTION_HOURS} HOURS" in query
+    assert "a.step = 'verified'" in query
+    assert "a.step = 'vacuumed'" in query
+    spark.createDataFrame.assert_not_called()
+
+
+def test_vacuum_cleans_every_erased_table_checks_and_audits() -> None:
+    spark = _vacuum_spark([REQUEST])
+    assert flow.vacuum(spark, "gridprice_dev") == ["C000002"]
+    run = _statements(spark)
+    erased = [location.table for location in LOCATIONS if location.erase]
+    assert [s for s in run if s.startswith("VACUUM") and not s.endswith("DRY RUN")] == [
+        f"VACUUM gridprice_dev.{table}" for table in erased
+    ]
+    assert sum(s.endswith("DRY RUN") for s in run) == len(erased)
+    assert not any("silver." in s or "gold." in s for s in run)
+    history = next(s for s in run if "'VACUUM END'" in s)
+    assert "version > 9" in history
+    rows = spark.createDataFrame.call_args.args[0]
+    assert rows[0][:3] == ("r1", "C000002", "vacuumed")
+    assert rows[0][4] == dict.fromkeys(erased, 12)
+    assert run[-1].startswith("INSERT INTO gridprice_dev.pii.erasure_audit")
+
+
+def test_vacuum_raises_without_auditing_when_old_files_are_left() -> None:
+    spark = _vacuum_spark([REQUEST], left=2)
+    with pytest.raises(RuntimeError, match="2 file"):
+        flow.vacuum(spark, "gridprice_dev")
+    spark.createDataFrame.assert_not_called()
+
+
+def test_main_vacuums(monkeypatch: pytest.MonkeyPatch) -> None:
+    step = MagicMock()
+    monkeypatch.setattr(erasure, "vacuum", step)
+    builder = MagicMock()
+    monkeypatch.setattr(erasure.DatabricksSession, "builder", builder)
+    erasure.main(["--catalog", "gridprice_dev", "--step", "vacuum"])
+    step.assert_called_once_with(builder.getOrCreate.return_value, "gridprice_dev")

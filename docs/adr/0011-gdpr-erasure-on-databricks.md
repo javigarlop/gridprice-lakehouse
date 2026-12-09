@@ -160,6 +160,8 @@ no audit row, as intended.
   backing tables) until `VACUUM` removes files older than the retention window, 7 days by
   default; predictive optimization runs `VACUUM` on its own. That is well inside GDPR's one month.
   A follow-up checks that time travel can no longer reach them, and measures that duration too.
+  **Update (2026-12-09):** predictive optimization had run no `VACUUM` after 6 days, so the
+  ingest job now runs it once the window has passed ([ADR 0016](0016-vacuum-after-erasure.md)).
 - The delivery honours erasures from the next run after `erase`. A delivery already running when
   the list changes can still bring the person back; `verify` then fails and the next request
   run cleans up again.

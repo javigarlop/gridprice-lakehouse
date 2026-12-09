@@ -12,15 +12,15 @@ CREATE TABLE IF NOT EXISTS ${catalog}.pii.erasure_requests (
 )
 COMMENT 'GDPR erasure requests; each insert starts the erasure job';
 
--- Append-only: one row per request and step (erased, verified, failed). It keeps the
+-- Append-only: one row per request and step (erased, verified, failed, vacuumed). It keeps the
 -- customer_id, the minimum needed to show the request was carried out (GDPR Art. 5(2)).
 CREATE TABLE IF NOT EXISTS ${catalog}.pii.erasure_audit (
     request_id STRING NOT NULL,
     customer_id STRING NOT NULL,
-    step STRING NOT NULL COMMENT 'erased, verified or failed',
+    step STRING NOT NULL COMMENT 'erased, verified, failed or vacuumed',
     at TIMESTAMP NOT NULL COMMENT 'When the step finished',
     run_by STRING COMMENT 'The identity the erasure job ran as',
     meter_ids ARRAY<STRING> COMMENT 'The customer meters, used to find their readings',
-    row_counts MAP<STRING, BIGINT> COMMENT 'Rows deleted (erased) or still found (verified, failed) per table or landing dataset'
+    row_counts MAP<STRING, BIGINT> COMMENT 'Rows deleted (erased), rows still found (verified, failed) or files deleted by VACUUM (vacuumed), per table or landing dataset'
 )
 COMMENT 'Audit log of GDPR erasures, written by the erasure job only';

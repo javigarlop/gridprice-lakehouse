@@ -10,6 +10,10 @@ A row in ``pii.erasure_requests`` is a request. Two steps, with a recompute betw
 2. ``verify``: count their rows in every table and landing file. All zero writes a ``verified``
    audit row; anything left writes ``failed`` and raises, and the next run tries again (a
    request counts as pending until it is verified).
+3. ``vacuum`` (Databricks only, daily, ADR 0016): once a verified request's ``erased`` row is
+   older than the retention window, ``VACUUM`` each table rows were deleted from, so the old
+   files that still hold the person are deleted too, then check with ``VACUUM … DRY RUN`` that no
+   file past the window is left. Writes a ``vacuumed`` audit row with the files deleted per table.
 
 Each step appends one row per request to ``pii.erasure_audit``, with the rows it deleted or
 found per location.
@@ -17,8 +21,8 @@ found per location.
 The targets differ in how the deleted rows leave the files (ADR 0011, ADR 0013):
 
 - **Databricks** (``gridprice.jobs.erasure``): ``REORG TABLE … APPLY (PURGE)`` after each
-  ``DELETE`` (``purge=True``), a pipeline update in between, and ``VACUUM`` later for the old
-  table versions.
+  ``DELETE`` (``purge=True``), a pipeline update in between, and the ``vacuum`` step 7 days later
+  for the old table versions.
 - **Twin** (``gridprice_orchestration.erasure``): Unity Catalog OSS blocks ``REORG`` and
   ``VACUUM`` on its catalog-managed tables, so ``purge=False``; the twin drops the tables,
   deletes their files and rebuilds them from the cleaned landing files
@@ -35,6 +39,9 @@ from gridprice.erasure import landing
 from gridprice.erasure.tables import LOCATIONS, Location, checked_ids, predicate
 
 AUDIT_ROWS = "_erasure_audit_rows"
+# delta.deletedFileRetentionDuration, Databricks' default (no table here changes it). VACUUM only
+# deletes files removed longer ago than this, so the vacuum step waits as long after the purge.
+RETENTION_HOURS = 168
 _BY_CUSTOMER = Location("", "customer_id", erase=False)
 
 
@@ -206,4 +213,68 @@ def verify(
     if left:
         raise RuntimeError(f"Erased customers are still found: {left}")
     print(f"Verified: {', '.join(customers)} found in none of {len(found)} locations")
+    return customers
+
+
+def vacuumable(spark: SparkSession, catalog: str) -> list[Row]:
+    """Verified requests not vacuumed yet, whose last erase is older than the retention window."""
+    return spark.sql(f"""
+        SELECT r.request_id, r.customer_id, r.requested_at
+        FROM {catalog}.pii.erasure_requests AS r
+        WHERE EXISTS (SELECT 1 FROM {catalog}.pii.erasure_audit a
+                      WHERE a.request_id = r.request_id AND a.step = 'verified')
+          AND NOT EXISTS (SELECT 1 FROM {catalog}.pii.erasure_audit a
+                          WHERE a.request_id = r.request_id AND a.step = 'vacuumed')
+          AND (SELECT max(a.at) FROM {catalog}.pii.erasure_audit a
+               WHERE a.request_id = r.request_id AND a.step = 'erased')
+              <= current_timestamp() - INTERVAL {RETENTION_HOURS} HOURS
+        ORDER BY r.requested_at
+    """).collect()  # noqa: S608 - catalog is checked by the caller
+
+
+def _last_version(spark: SparkSession, table: str) -> int:
+    return int(spark.sql(f"DESCRIBE HISTORY {table} LIMIT 1").collect()[0]["version"])
+
+
+def _files_deleted(spark: SparkSession, table: str, after: int) -> int:
+    """Files the VACUUM after version ``after`` deleted, from its VACUUM END history row."""
+    rows = spark.sql(f"""
+        SELECT operationMetrics['numDeletedFiles'] AS files
+        FROM (DESCRIBE HISTORY {table})
+        WHERE operation = 'VACUUM END' AND version > {after}
+    """).collect()  # noqa: S608 - table is built from checked names
+    return sum(int(row["files"] or 0) for row in rows)
+
+
+def vacuum(spark: SparkSession, catalog: str) -> list[str]:
+    """VACUUM the erased tables for requests past the retention window; returns the customers.
+
+    Databricks only: Unity Catalog OSS refuses VACUUM, and the twin rebuilds its tables instead
+    (ADR 0013). Silver and Gold are pipeline materialized views, which refuse VACUUM and time
+    travel; the pipeline cleans up their files (ADR 0016).
+    """
+    catalog = checked_catalog(catalog)
+    requests = vacuumable(spark, catalog)
+    if not requests:
+        print(f"No verified erasure older than {RETENTION_HOURS} hours to vacuum")
+        return []
+    customers = checked_ids(r.customer_id for r in requests)
+
+    deleted: dict[str, int] = {}
+    for location in LOCATIONS:
+        table = f"{catalog}.{location.table}"
+        if not location.erase or not spark.catalog.tableExists(table):
+            continue
+        before = _last_version(spark, table)
+        spark.sql(f"VACUUM {table}")
+        deleted[location.table] = _files_deleted(spark, table, before)
+        # DRY RUN lists the files VACUUM would delete now: none, if it deleted every file
+        # removed before the window, the person's old files included.
+        left = spark.sql(f"VACUUM {table} DRY RUN").collect()
+        if left:
+            raise RuntimeError(f"{location.table}: {len(left)} file(s) past retention left")
+        print(f"{location.table}: VACUUM deleted {deleted[location.table]} file(s)")
+
+    audit(spark, catalog, audit_rows(requests, "vacuumed", [], deleted))
+    print(f"Vacuumed: {', '.join(customers)}")
     return customers
