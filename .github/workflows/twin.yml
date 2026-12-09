@@ -1,0 +1,109 @@
+name: Twin
+
+# The whole open-source twin on the runner (PLAN.md Phase 5, ADR 0019): Unity Catalog OSS, Spark,
+# Dagster and Postgres from infra/compose, a fresh catalog, synthetic data, then:
+#   1. ten delivery days through Dagster's landing sensor: Bronze, Silver, Gold, the vault, dbt
+#      (tests as asset checks), grants, then the SLO checks;
+#   2. one more day, the daily run;
+#   3. the ODCS contracts, the Spark unit tests and the role tests;
+#   4. a GDPR erasure: erase, rebuild, verify;
+#   5. the re-delivery test (its own catalog).
+# Runs fail on a failed run or a failed ERROR asset check (gridprice.twin_runs).
+#
+# About an hour, and the repo is private (counted minutes): weekly, on a PR labelled "twin", and
+# by hand. Once the repo is public, run it on every PR (ADR 0019).
+on:
+  schedule:
+    - cron: "0 2 * * 0" # Sundays, before the twin's own 06:30 delivery schedule
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: twin-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  twin:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'twin') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'twin'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # No Marquez in CI: the listener stays off (ADR 0018, 0019).
+      TWIN_OPENLINEAGE_URL: ""
+      CUSTOMERS: "2000"
+      ERASED: C000002
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+
+      - name: Start the twin
+        run: |
+          make dbt-deps
+          make twin-up
+
+      - name: Generate ten delivery days
+        run: |
+          day() { uv run python -c "import datetime as d; print(d.datetime.now(d.UTC).date() + d.timedelta(days=$1))"; }
+          uv run python -m gridprice.ingestion.synthetic --date "$(day -1)" --days 10 --customers "$CUSTOMERS"
+          uv run python -m gridprice.ingestion.entsoe --synthetic --date "$(day -11)" --days 12
+          echo "DAY_TODAY=$(day 0)" >> "$GITHUB_ENV"
+          echo "DAY_TOMORROW=$(day 1)" >> "$GITHUB_ENV"
+
+      - name: First load (ten days)
+        run: |
+          after=$(date +%s)
+          make twin-deliver
+          uv run python -m gridprice.twin_runs --job pipeline_job --after "$after" --timeout 3600
+          uv run python -m gridprice.twin_runs --job slo_job --after "$after" --timeout 900
+
+      - name: Daily run (one more day)
+        run: |
+          uv run python -m gridprice.ingestion.synthetic --date "$DAY_TODAY" --days 1 --customers "$CUSTOMERS"
+          uv run python -m gridprice.ingestion.entsoe --synthetic --date "$DAY_TOMORROW" --days 1
+          after=$(date +%s)
+          make twin-deliver
+          uv run python -m gridprice.twin_runs --job pipeline_job --after "$after" --timeout 2400
+          uv run python -m gridprice.twin_runs --job slo_job --after "$after" --timeout 900
+
+      - name: Contracts
+        run: make contracts-twin
+
+      - name: Spark unit tests
+        run: make test-spark
+
+      - name: Role tests
+        run: |
+          make twin-grants
+          make test-twin-roles
+
+      - name: GDPR erasure (erase, rebuild, verify)
+        run: |
+          after=$(date +%s)
+          make twin-erasure-request CUSTOMER="$ERASED"
+          uv run python -m gridprice.twin_runs --job erasure_job --after "$after" --timeout 1200
+          uv run python -m gridprice.twin_runs --job pipeline_job --after "$after" --timeout 3600
+          uv run python -m gridprice.twin_runs --job erasure_verify_job --after "$after" --timeout 1200
+          make twin-erasure-audit
+
+      - name: Re-delivery test
+        run: make test-twin
+
+      - name: Save the twin's logs
+        if: failure()
+        run: docker compose -f infra/compose/compose.yml logs --no-color > twin-logs.txt 2>&1
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: twin-logs
+          path: twin-logs.txt
+          retention-days: 7

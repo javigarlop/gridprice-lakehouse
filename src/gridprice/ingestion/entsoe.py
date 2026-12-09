@@ -142,6 +142,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--days", type=int, default=1, help="number of days to fetch")
     parser.add_argument("--zones", nargs="+", default=list(ZONES), choices=ZONES)
     parser.add_argument("--out", type=Path, default=Path("landing"), help="landing root")
+    parser.add_argument(
+        "--synthetic",
+        action="store_true",
+        help="write synthetic prices instead of fetching (no token; the twin in CI, ADR 0019)",
+    )
     return parser.parse_args(argv)
 
 
@@ -176,6 +181,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     first = args.date or tomorrow_in_market()
     days = [first + timedelta(days=i) for i in range(args.days)]
+
+    if args.synthetic:
+        from gridprice.ingestion.synthetic.prices import SyntheticPriceClient  # noqa: PLC0415
+
+        run(SyntheticPriceClient(), days, args.zones, args.out)
+        return 0
 
     from entsoe.entsoe import EntsoePandasClient  # noqa: PLC0415 - keeps tests free of the HTTP client
 
