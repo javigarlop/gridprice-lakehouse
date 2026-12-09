@@ -3,8 +3,10 @@
 One asset check per service level in ``contracts/*.odcs.yaml`` (``gridprice.slo``), on the asset
 of the table it names: ``gold/consumption_cost`` and ``silver/prices``. They run in two ways:
 
-- **after the pipeline**, in ``pipeline_job``, which includes the checks of the assets it
-  materializes;
+- **after the pipeline**, as a run of their own that ``slo_after_pipeline``
+  (``gridprice_orchestration.pipeline``) starts when ``pipeline_job`` succeeds. Not inside
+  ``pipeline_job``: there they ran next to the vault, dbt and grants steps, and the extra Spark
+  driver went past the container's memory limit;
 - **every hour**, in ``slo_job`` (checks only, nothing is materialized). A pipeline that stops
   running never checks itself, so the schedule is what notices stale data.
 

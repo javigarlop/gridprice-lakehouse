@@ -19,6 +19,8 @@ import dagster as dg
 from pyspark.sql import SparkSession
 from twin_uc import CATALOG, ensure_schema
 
+from gridprice_orchestration.slo import slo_checks, slo_job
+
 SCHEMAS = {
     "bronze": "Raw landed data, one row per landed file row",
     "silver": "Deduplicated, rule-checked data; rejected rows in <dataset>_quarantine",
@@ -160,13 +162,30 @@ def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.Materia
 # (gridprice_orchestration.pii), dbt after Gold and the vault (gridprice_orchestration.dbt_models,
 # group marts), and the grants after dbt (gridprice_orchestration.governance). Dagster orders them
 # by their dependencies. Selected by key and group, so this module imports none of them.
+# Without the SLO checks: in the job they ran next to the vault, dbt and grants steps, and the
+# extra Spark driver went past dagster-code's memory limit (2026-12-09). slo_after_pipeline runs
+# them as a run of their own instead, which max_concurrent_runs keeps from overlapping anything.
 pipeline_job = dg.define_asset_job(
     "pipeline_job",
-    selection=dg.AssetSelection.assets(gridprice_pipeline)
-    | dg.AssetSelection.assets(dg.AssetKey(["pii", "customer_vault"]))
-    | dg.AssetSelection.groups("marts")
-    | dg.AssetSelection.assets(dg.AssetKey(["governance", "twin_grants"])),
+    selection=(
+        dg.AssetSelection.assets(gridprice_pipeline)
+        | dg.AssetSelection.assets(dg.AssetKey(["pii", "customer_vault"]))
+        | dg.AssetSelection.groups("marts")
+        | dg.AssetSelection.assets(dg.AssetKey(["governance", "twin_grants"]))
+    )
+    - dg.AssetSelection.checks(slo_checks),
 )
+
+
+@dg.run_status_sensor(
+    run_status=dg.DagsterRunStatus.SUCCESS,
+    monitored_jobs=[pipeline_job],
+    request_job=slo_job,
+    default_status=dg.DefaultSensorStatus.RUNNING,
+)
+def slo_after_pipeline(context: dg.RunStatusSensorContext) -> dg.RunRequest:
+    """After every successful pipeline run, check the SLOs on what it wrote (ADR 0017)."""
+    return dg.RunRequest(run_key=f"slo-{context.dagster_run.run_id}")
 
 
 @dg.sensor(
