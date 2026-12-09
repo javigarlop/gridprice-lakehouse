@@ -69,9 +69,15 @@ Made with the project owner on 2026-12-09.
 - A change that breaks the twin is caught by the next Sunday, not on its PR, unless the PR
   carries the `twin` label. Label PRs that touch `pipelines/`, `orchestration/`, `dbt/` or
   `infra/compose/`.
-- The runner has about 16 GB, much more than the laptop's Docker (3.8 GB). The containers keep
-  their memory limits, so the twin fits the same way it does on the laptop. A run that needs more
-  than a limit still fails as it would locally.
+- A private repo's standard runner is smaller than a public one's (the workflow prints its CPUs
+  and memory), but it still has more than the laptop's Docker (3.8 GB). The containers keep their
+  memory limits, so the twin fits the same way it does on the laptop. A run that needs more than
+  a limit still fails as it would locally.
+- **Only the sensors start runs in CI.** The workflow stops the twin's two schedules (hourly SLOs,
+  daily delivery) once the twin is up. In the first run (`48320394735`), the hourly SLO schedule
+  fired at 14:15 on the still-empty catalog, a minute after the delivery. Its failed run was taken
+  for the one the pipeline's sensor starts. The pipeline itself passed: ten days in 16.7 min,
+  every dbt test passing.
 - The weekly run is about 250 minutes a month, plus the labelled PRs, next to the other
   workflows' roughly 500. Once the repo is public (Phase 6), standard runners are free, and the
   twin should run on every PR.
