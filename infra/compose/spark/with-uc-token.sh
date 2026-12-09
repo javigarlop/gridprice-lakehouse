@@ -11,7 +11,13 @@
 #
 # UC_TOKEN, when set, is used instead: a role user's token, so Spark reads as that role
 # (make twin-sql-as).
+#
+# OPENLINEAGE_URL, when set (dagster-code only), also adds the OpenLineage Spark listener and its
+# package, sending events there (ADR 0018). Only to this container's copy: the shared file stays
+# without it, so the role sessions' offline package cache never needs the jar.
 set -eu
+
+OPENLINEAGE_PACKAGE=io.openlineage:openlineage-spark_2.13:1.55.0
 
 token_file=${UC_TOKEN_FILE:-/twin/uc-conf/token.txt}
 if [ -n "${UC_TOKEN:-}" ]; then
@@ -24,7 +30,19 @@ else
 fi
 # The Spark image has no conf folder of its own; it's Spark's default SPARK_CONF_DIR.
 mkdir -p /opt/spark/conf
+conf=/opt/spark/conf/spark-defaults.conf
 sed "s|^\(spark\.sql\.catalog\.[a-z_]*\.token\)[[:space:]]*$|\1 $token|" \
-  /opt/twin/spark-defaults.conf > /opt/spark/conf/spark-defaults.conf
+  /opt/twin/spark-defaults.conf > "$conf"
+
+if [ -n "${OPENLINEAGE_URL:-}" ]; then
+  sed -i "s|^\(spark\.jars\.packages[[:space:]].*\)$|\1,$OPENLINEAGE_PACKAGE|" "$conf"
+  cat >> "$conf" <<EOF
+spark.extraListeners                         io.openlineage.spark.agent.OpenLineageSparkListener
+spark.openlineage.transport.type             http
+spark.openlineage.transport.url              $OPENLINEAGE_URL
+spark.openlineage.transport.timeoutInMillis  2000
+spark.openlineage.namespace                  gridprice_twin
+EOF
+fi
 
 exec "$@"

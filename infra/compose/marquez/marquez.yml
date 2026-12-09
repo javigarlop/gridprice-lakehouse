@@ -1,0 +1,29 @@
+# Marquez's config on the twin (ADR 0018): the image's marquez.dev.yml with the database password
+# from the environment and search off. Search needs OpenSearch, about 1 GB more than the twin has.
+server:
+  applicationConnectors:
+    - type: http
+      port: 5000
+      httpCompliance: RFC7230_LEGACY
+  adminConnectors:
+    - type: http
+      port: 5001
+
+db:
+  driverClass: org.postgresql.Driver
+  url: jdbc:postgresql://postgres:5432/marquez
+  user: marquez
+  password: ${MARQUEZ_PG_PASSWORD}
+
+migrateOnStartup: true
+
+graphql:
+  enabled: true
+
+logging:
+  level: INFO
+  appenders:
+    - type: console
+
+search:
+  enabled: false

@@ -92,3 +92,21 @@ def test_the_cache_filler_never_loads_what_a_role_wrote(services: dict[str, Any]
 def test_the_python_role_session_never_builds_the_jobs_image(services: dict[str, Any]) -> None:
     """Building it here retagged the image, so the next twin-up recreated dagster-code."""
     assert "build" not in services["python-role"]
+
+
+LINEAGE_SERVICES = ("marquez-db", "marquez", "marquez-web")
+
+
+@pytest.mark.parametrize("name", ROLE_SERVICES)
+def test_a_role_session_sends_no_lineage(services: dict[str, Any], name: str) -> None:
+    # Its queries would reach Marquez's graph; the role network has no route there anyway.
+    assert "OPENLINEAGE_URL" not in services[name].get("environment", {})
+
+
+def test_lineage_is_opt_in_and_published_on_localhost_only(services: dict[str, Any]) -> None:
+    # ADR 0018: Docker's memory goes to the pipeline, so Marquez starts only when asked.
+    for name in LINEAGE_SERVICES:
+        assert services[name]["profiles"] == ["lineage"], name
+        for port in services[name].get("ports", []):
+            assert str(port).startswith("127.0.0.1:"), f"{name} publishes {port}"
+    assert services["dagster-code"]["environment"]["OPENLINEAGE_URL"] == "http://marquez:5000"
