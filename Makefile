@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check pii-scan dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-twin-roles test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-grants twin-sql-as twin-erasure-request twin-erasure-verify twin-erasure-audit twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants probe-twin-grants probe-twin-erasure spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as erasure-tables erasure-request erasure-audit rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check pii-scan dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-twin-roles test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-grants twin-sql-as twin-erasure-request twin-erasure-verify twin-erasure-audit twin-logs twin-down twin-lineage-up twin-lineage-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants probe-twin-grants probe-twin-erasure spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as erasure-tables erasure-request erasure-audit rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -178,7 +178,13 @@ twin-logs: ## Follow the twin's logs (SERVICE=dagster-code for one service)
 	$(TWIN) logs -f $(SERVICE)
 
 twin-down: ## Stop the twin (catalog, table files and Dagster history are kept)
-	$(TWIN) --profile jobs down
+	$(TWIN) --profile jobs --profile lineage down
+
+twin-lineage-up: twin-up ## Start Marquez (UI http://localhost:3001, API :5002); pipeline runs send it lineage (ADR 0018)
+	$(TWIN) --profile lineage up -d --wait marquez marquez-web
+
+twin-lineage-down: ## Stop Marquez; its lineage stays in Postgres
+	$(TWIN) --profile lineage stop marquez marquez-web
 
 # Spike 2 runs in a one-off dagster-code container: its image has spark-pipelines' Python
 # dependencies. Working dir /tmp, because Spark writes scratch files to the working directory.

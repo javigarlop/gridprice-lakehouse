@@ -13,12 +13,14 @@ import signal
 import subprocess
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import dagster as dg
 from pyspark.sql import SparkSession
 from twin_uc import CATALOG, ensure_schema
 
+from gridprice.lineage import LANDING_PREFIX, declared_events, send
 from gridprice_orchestration.slo import slo_checks, slo_job
 
 SCHEMAS = {
@@ -93,6 +95,28 @@ SPECS = (
 )
 
 
+def declared_inputs() -> dict[str, list[str]]:
+    """Each pipeline table (schema.table) and what it reads, for the declared lineage."""
+    inputs = {f"bronze.{table}": [f"{LANDING_PREFIX}{table}"] for table in BRONZE}
+    inputs |= {f"silver.{t}": [f"bronze.{s}" for s in sources] for t, sources in SILVER.items()}
+    inputs |= {f"gold.{t}": [f"silver.{s}" for s in sources] for t, sources in GOLD.items()}
+    return inputs
+
+
+def send_declared_lineage(context: dg.AssetExecutionContext) -> None:
+    """Send Marquez the pipeline's declared lineage (ADR 0018); never fails the run."""
+    url = os.environ.get("OPENLINEAGE_URL")
+    if not url:
+        return
+    events = declared_events(CATALOG, declared_inputs(), datetime.now(UTC), str(LANDING))
+    try:
+        sent = send(url, events)
+    except OSError as error:  # Marquez is opt-in (make twin-lineage-up), so often down
+        context.log.info(f"declared lineage not sent to {url}: {error}")
+        return
+    context.log.info(f"declared lineage: {sent} events sent to {url}")
+
+
 def timeout_seconds() -> int:
     return int(os.environ.get("GRIDPRICE_PIPELINE_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
 
@@ -143,6 +167,7 @@ def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.Materia
             )
         if returncode != 0:
             raise dg.Failure(f"spark-pipelines run of {name} failed", metadata={"output": output})
+    send_declared_lineage(context)
 
     spark = SparkSession.builder.appName("pipeline-counts").getOrCreate()
     try:
