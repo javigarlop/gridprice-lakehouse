@@ -30,6 +30,11 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run pytest --cov --cov-report=term
+      # One generated day goes through the PII scan, as a delivery would (ADR 0015).
+      - name: Scan generated data for unclassified PII
+        run: |
+          uv run python -m gridprice.ingestion.synthetic --out "$RUNNER_TEMP/landing"
+          make pii-scan LANDING="$RUNNER_TEMP/landing"
 
   security:
     runs-on: ubuntu-latest

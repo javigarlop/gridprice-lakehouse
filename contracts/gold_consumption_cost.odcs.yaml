@@ -41,50 +41,64 @@ schema:
     description: One row per meter and 15-minute MTU (gridprice.gold.consumption_cost).
     properties:
       - name: meter_id
+        classification: confidential
         logicalType: string
         required: true
       - name: customer_id
+        classification: confidential
         description: NULL when cost_status is meter_unknown.
         logicalType: string
       - name: bidding_zone
+        classification: internal
         logicalType: string
         required: true
       - name: tariff_id
+        classification: internal
         description: The contract version valid on local_date; NULL without one.
         logicalType: string
       - name: tariff_type
+        classification: internal
         description: FIXED or DYNAMIC; NULL when the tariff is unknown.
         logicalType: string
       - name: mtu_start_utc
+        classification: internal
         logicalType: timestamp
         required: true
       - name: mtu_start_local
+        classification: internal
         description: Wall-clock time in the bidding zone's time zone (TIMESTAMP_NTZ).
         logicalType: timestamp
         required: true
       - name: local_date
+        classification: internal
         description: The day the contract and tariff versions are matched on.
         logicalType: date
         required: true
       - name: mtu_minutes
+        classification: internal
         logicalType: integer
         required: true
         logicalTypeOptions:
           minimum: 15
           maximum: 15
       - name: consumption_kwh
+        classification: internal
         logicalType: number
         required: true
       - name: price_eur_mwh
+        classification: internal
         description: Day-ahead price; only for DYNAMIC tariffs. Can be negative.
         logicalType: number
       - name: unit_price_eur_kwh
+        classification: internal
         description: NULL when cost_status isn't ok. Can be negative.
         logicalType: number
       - name: energy_cost_eur
+        classification: internal
         description: consumption_kwh × unit_price_eur_kwh; NULL when cost_status isn't ok.
         logicalType: number
       - name: cost_status
+        classification: internal
         logicalType: string
         required: true
     quality:

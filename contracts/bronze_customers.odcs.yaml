@@ -1,0 +1,141 @@
+# ODCS contract for Bronze customers, the first table that holds raw PII. Tested with
+# `datacontract test` like the others (make contracts-twin, contracts-dev, contracts-prod), and
+# read by the PII scan (make pii-scan, ADR 0015), which fails when Presidio finds PII in a landing
+# column that isn't restricted here.
+#
+# classification: public | internal | confidential (a pseudonym, still personal data under GDPR)
+# | restricted (identifies a person). Every restricted column has a pii:<category> tag, the value
+# of the `pii` column tag on Databricks (governance/databricks/vault.sql).
+apiVersion: v3.1.0
+kind: DataContract
+id: gridprice-bronze-customers
+name: Bronze customers
+version: 1.0.0
+status: active
+description:
+  purpose: >-
+    Every landed customer snapshot row, as delivered, plus source-file lineage columns. Loaded
+    with COPY INTO on Databricks (ADR 0006) and by the twin's Bronze pipeline. All PII is
+    synthetic (PRIVACY.md).
+  usage: Input of the PII vault and silver.customers; nobody but engineers reads it.
+  limitations: >-
+    Erasure deletes a customer's rows here (ADR 0011), so a snapshot can lack customers that an
+    older delivery had.
+
+servers:
+  # The twin isn't Databricks: type databricks is how datacontract runs on a Spark session, here
+  # the twin's own, which reads the table through Unity Catalog OSS (ADR 0005).
+  - server: twin
+    type: databricks
+    catalog: gridprice_twin
+    schema: bronze
+  - server: dev
+    type: databricks
+    catalog: gridprice_dev
+    schema: bronze
+  - server: prod
+    type: databricks
+    catalog: gridprice_prod
+    schema: bronze
+
+schema:
+  - name: customers
+    physicalName: customers
+    logicalType: object
+    description: One row per customer per delivery day.
+    properties:
+      - name: customer_id
+        classification: confidential
+        description: The pseudonym every later table carries instead of the person.
+        logicalType: string
+        required: true
+      - name: first_name
+        classification: restricted
+        tags: ["pii:name"]
+        logicalType: string
+        required: true
+      - name: last_name
+        classification: restricted
+        tags: ["pii:name"]
+        logicalType: string
+        required: true
+      - name: email
+        classification: restricted
+        tags: ["pii:email"]
+        logicalType: string
+        required: true
+      - name: phone_number
+        classification: restricted
+        tags: ["pii:phone"]
+        logicalType: string
+        required: true
+      - name: date_of_birth
+        classification: restricted
+        tags: ["pii:date_of_birth"]
+        description: Not found by Presidio (any date looks the same); classified by hand.
+        logicalType: date
+        required: true
+      - name: street_address
+        classification: restricted
+        tags: ["pii:address"]
+        logicalType: string
+        required: true
+      - name: postcode
+        classification: restricted
+        tags: ["pii:address"]
+        description: Not found by Presidio (no ES, NL or DE postcode recognizer); classified by hand.
+        logicalType: string
+        required: true
+      - name: city
+        classification: restricted
+        tags: ["pii:address"]
+        logicalType: string
+        required: true
+      - name: iban
+        classification: restricted
+        tags: ["pii:iban"]
+        logicalType: string
+        required: true
+      - name: country_code
+        classification: internal
+        logicalType: string
+        required: true
+        logicalTypeOptions:
+          pattern: ^(ES|NL|DE)$
+      - name: bidding_zone
+        classification: internal
+        logicalType: string
+        required: true
+      - name: tariff_id
+        classification: internal
+        logicalType: string
+        required: true
+      - name: contract_start_date
+        classification: internal
+        logicalType: date
+        required: true
+      - name: last_changed_on
+        classification: internal
+        logicalType: date
+        required: true
+      - name: snapshot_date
+        classification: internal
+        logicalType: date
+        required: true
+      - name: _source_file
+        classification: internal
+        logicalType: string
+        required: true
+      - name: _source_modified_at
+        classification: internal
+        logicalType: timestamp
+        required: true
+      - name: _ingested_at
+        classification: internal
+        logicalType: timestamp
+        required: true
+    quality:
+      - type: sql
+        description: Bronze customers is not empty.
+        query: SELECT COUNT(*) FROM customers
+        mustBeGreaterThan: 0
