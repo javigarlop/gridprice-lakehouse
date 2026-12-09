@@ -48,7 +48,11 @@ Made with the project owner on 2026-12-09.
   unit-tested in CI. Times go through epoch seconds, so the session time zone doesn't matter.
 - **`gridprice_orchestration.slo`** has one `@multi_asset_check` with a check per SLO, on the
   asset of the table it names, using one Spark session. It runs in two ways:
-  - after the pipeline: `pipeline_job` includes the checks of the assets it materializes;
+  - after the pipeline, as a run of their own: the run-status sensor `slo_after_pipeline` starts
+    `slo_job` when `pipeline_job` succeeds. At first they ran inside `pipeline_job`, but there
+    the check step started a Spark driver next to the vault, dbt and grants steps, went past
+    `dagster-code`'s 2.5 GiB limit, and failed with a refused py4j connection (run `552438b9`,
+    2026-12-09). Now `max_concurrent_runs: 1` keeps them apart;
   - every hour at :15, in `slo_job`, which runs the checks only. A pipeline that stops never
     checks itself, so the schedule is what notices stale data.
 - **Severity:** ERROR, except `prices_availability` on the twin, which is a WARN, since its
@@ -67,9 +71,10 @@ the first hour of local 12-04 (23:00 UTC is 00:00 CET), and that hour is missing
 
 ## Consequences
 
-- Backfilling the missing delivery partitions (Dagster: `landing/synthetic`, Partitions tab)
-  then running the pipeline should make completeness pass, and it is the first real use of the
-  backfill path from Phase 2.
+- **The backfill fixed it.** The four missing delivery partitions were backfilled from
+  `landing/synthetic`'s Partitions tab, the first real use of the backfill path from Phase 2. The
+  hourly `slo_job` at 10:19 UTC then passed completeness: "7 days from 2026-11-29 to 2026-12-05
+  at least 99%".
 - **Databricks isn't checked by these.** There, the dbt completeness test (an error on prod) and
   Elementary's freshness and volume anomalies cover similar ground. Running `gridprice.slo` as a
   job task on prod would be a small addition.
