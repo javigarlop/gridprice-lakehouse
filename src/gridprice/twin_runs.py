@@ -3,7 +3,8 @@
 CI delivers files and lets the twin's own sensors start the runs, as they would on a laptop, then
 waits here: until a job has at least one run created after a given time and all such runs have
 finished. It fails if any of them didn't succeed or has a failed asset check of severity ERROR
-(the SLO checks, dbt's tests), and prints each run's duration and checks.
+(the SLO checks, dbt's tests), and prints each run's duration, steps and checks. A step's own
+"timing:" log lines are printed too (the pipeline step logs each ``spark-pipelines`` run's time).
 
     python -m gridprice.twin_runs --job pipeline_job --after 1765280000 --timeout 3600
 
@@ -39,12 +40,23 @@ query Checks($runId: ID!) {
       events {
         __typename
         ... on AssetCheckEvaluationEvent { evaluation { checkName success severity } }
+        ... on MessageEvent { message }
       }
     }
     ... on PythonError { message }
   }
 }
 """
+STEPS_QUERY = """
+query Steps($runId: ID!) {
+  runOrError(runId: $runId) {
+    __typename
+    ... on Run { stepStats { stepKey status startTime endTime } }
+    ... on PythonError { message }
+  }
+}
+"""
+TIMING = "timing: "
 DONE = frozenset({"SUCCESS", "FAILURE", "CANCELED"})
 
 
@@ -75,6 +87,20 @@ class Check:
         return not self.success and self.severity == "ERROR"
 
 
+@dataclass(frozen=True)
+class Step:
+    key: str
+    status: str | None
+    started: float | None
+    ended: float | None
+
+    @property
+    def minutes(self) -> float | None:
+        if self.started is None or self.ended is None:
+            return None
+        return round((self.ended - self.started) / 60, 1)
+
+
 def _graphql(query: str, variables: dict[str, Any], field: str, url: str) -> dict[str, Any]:
     if not url.startswith(("http://", "https://")):
         raise ValueError(f"not an HTTP URL: {url!r}")
@@ -101,14 +127,38 @@ def runs(job: str, after: float, url: str = URL) -> list[Run]:
     return sorted(found, key=lambda run: run.created)
 
 
+def _events(run_id: str, url: str) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = _graphql(CHECKS_QUERY, {"runId": run_id}, "logsForRun", url)[
+        "events"
+    ]
+    return events
+
+
 def checks(run_id: str, url: str = URL) -> list[Check]:
     """The asset check results a run logged."""
-    result = _graphql(CHECKS_QUERY, {"runId": run_id}, "logsForRun", url)
     return [
         Check(e["evaluation"]["checkName"], e["evaluation"]["success"], e["evaluation"]["severity"])
-        for e in result["events"]
+        for e in _events(run_id, url)
         if e["__typename"] == "AssetCheckEvaluationEvent"
     ]
+
+
+def timings(run_id: str, url: str = URL) -> list[str]:
+    """A run's "timing:" log lines, without the prefix."""
+    return [
+        e["message"].removeprefix(TIMING)
+        for e in _events(run_id, url)
+        if (e.get("message") or "").startswith(TIMING)
+    ]
+
+
+def steps(run_id: str, url: str = URL) -> list[Step]:
+    """A run's steps, in the order they started."""
+    result = _graphql(STEPS_QUERY, {"runId": run_id}, "runOrError", url)
+    found = [
+        Step(s["stepKey"], s["status"], s["startTime"], s["endTime"]) for s in result["stepStats"]
+    ]
+    return sorted(found, key=lambda step: step.started or 0.0)
 
 
 def wait(
@@ -147,6 +197,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     failed = 0
     for run in found:
         print(f"{run.job} {run.run_id[:8]} {run.status} {run.minutes} min")
+        for step in steps(run.run_id):
+            print(f"  step {step.key}: {step.status} {step.minutes} min")
+        for line in timings(run.run_id):
+            print(f"  timing {line}")
         results = checks(run.run_id)
         for check in results:
             mark = "PASS" if check.success else f"FAIL ({check.severity})"

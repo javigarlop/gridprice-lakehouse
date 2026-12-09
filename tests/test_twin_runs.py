@@ -9,11 +9,22 @@ from typing import Any
 import pytest
 
 from gridprice import twin_runs
-from gridprice.twin_runs import Check, Run
+from gridprice.twin_runs import Check, Run, Step
+
+# The real ones, before the autouse fixture below stubs them for main's tests.
+REAL_STEPS = twin_runs.steps
+REAL_TIMINGS = twin_runs.timings
 
 
 def _run(status: str, run_id: str = "aaaaaaaa-1", created: float = 10.0) -> Run:
     return Run(run_id, "pipeline_job", status, created, 20.0, 80.0 if status != "STARTED" else None)
+
+
+@pytest.fixture(autouse=True)
+def _no_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``main`` also prints steps and timings; stubbed unless a test answers them itself."""
+    monkeypatch.setattr(twin_runs, "steps", lambda _: [])
+    monkeypatch.setattr(twin_runs, "timings", lambda _: [])
 
 
 class _Polls:
@@ -153,3 +164,61 @@ def test_ignore_checks_still_fails_on_a_failed_run(monkeypatch: pytest.MonkeyPat
     assert twin_runs.main(args) == 0
     monkeypatch.setattr(twin_runs, "wait", lambda *_, **__: [_run("FAILURE")])
     assert twin_runs.main(args) == 1
+
+
+def _answer(monkeypatch: pytest.MonkeyPatch, data: dict[str, Any]) -> None:
+    def urlopen(*_: object, **__: object) -> _Response:
+        return _Response(json.dumps({"data": data}).encode())
+
+    monkeypatch.setattr(twin_runs.urllib.request, "urlopen", urlopen)
+
+
+def test_steps_in_the_order_they_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    stats = [
+        {
+            "stepKey": "marts__monthly_bill",
+            "status": "SUCCESS",
+            "startTime": 70.0,
+            "endTime": 130.0,
+        },
+        {"stepKey": "gridprice_pipeline", "status": "SUCCESS", "startTime": 10.0, "endTime": 70.0},
+        {"stepKey": "governance__twin_grants", "status": None, "startTime": None, "endTime": None},
+    ]
+    _answer(monkeypatch, {"runOrError": {"__typename": "Run", "stepStats": stats}})
+
+    found = REAL_STEPS("run-1")
+
+    assert [step.key for step in found] == [
+        "governance__twin_grants",
+        "gridprice_pipeline",
+        "marts__monthly_bill",
+    ]
+    assert [step.minutes for step in found] == [None, 1.0, 1.0]
+
+
+def test_timings_keeps_only_timing_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    events = [
+        {"__typename": "LogMessageEvent", "message": "timing: twin.bronze.spark-pipeline.yml 95 s"},
+        {"__typename": "LogMessageEvent", "message": "twin.bronze.spark-pipeline.yml:\n..."},
+        {"__typename": "AssetCheckEvaluationEvent", "message": "", "evaluation": {}},
+        {"__typename": "EngineEvent"},
+    ]
+    _answer(monkeypatch, {"logsForRun": {"__typename": "EventConnection", "events": events}})
+
+    assert REAL_TIMINGS("run-1") == ["twin.bronze.spark-pipeline.yml 95 s"]
+
+
+def test_main_prints_steps_and_timings(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(twin_runs, "wait", lambda *_, **__: [_run("SUCCESS")])
+    monkeypatch.setattr(twin_runs, "checks", lambda _: [])
+    monkeypatch.setattr(
+        twin_runs, "steps", lambda _: [Step("gridprice_pipeline", "SUCCESS", 0.0, 600.0)]
+    )
+    monkeypatch.setattr(twin_runs, "timings", lambda _: ["twin.gold.spark-pipeline.yml 240 s"])
+
+    assert twin_runs.main(["--job", "pipeline_job", "--after", "5"]) == 0
+    out = capsys.readouterr().out
+    assert "  step gridprice_pipeline: SUCCESS 10.0 min" in out
+    assert "  timing twin.gold.spark-pipeline.yml 240 s" in out
