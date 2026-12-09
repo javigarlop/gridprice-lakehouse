@@ -78,6 +78,10 @@ Made with the project owner on 2026-12-09.
   fired at 14:15 on the still-empty catalog, a minute after the delivery. Its failed run was taken
   for the one the pipeline's sensor starts. The pipeline itself passed: ten days in 16.7 min,
   every dbt test passing.
+- **The SLOs are judged after the daily run, not the first load.** The ten days end yesterday, so
+  after the first load `readings_latency` fails by design: 40.1 h in run `48326186694`, where
+  completeness passed. The workflow waits for that `slo_job` with `--ignore-checks` (a failed run
+  still fails), and the daily run's checks count.
 - The weekly run is about 250 minutes a month, plus the labelled PRs, next to the other
   workflows' roughly 500. Once the repo is public (Phase 6), standard runners are free, and the
   twin should run on every PR.

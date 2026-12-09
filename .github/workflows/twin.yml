@@ -72,7 +72,10 @@ jobs:
           after=$(date +%s)
           make twin-deliver
           uv run python -m gridprice.twin_runs --job pipeline_job --after "$after" --timeout 3600
-          uv run python -m gridprice.twin_runs --job slo_job --after "$after" --timeout 900
+          # The ten days end yesterday, so readings_latency fails here by design (40 h in run
+          # 48326186694). Wait for the SLO run so the next step's wait doesn't see it; the daily
+          # run's SLO checks are the ones that count.
+          uv run python -m gridprice.twin_runs --job slo_job --after "$after" --timeout 900 --ignore-checks
 
       - name: Daily run (one more day)
         run: |
