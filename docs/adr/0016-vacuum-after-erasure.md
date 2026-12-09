@@ -68,6 +68,15 @@ Checked on dev, 2026-12-09:
 - Until `vacuumed`, someone with `SELECT` on Bronze can read the person through time travel.
   Only the engineer and the owner have it. The other roles have no grant on Bronze, and see the
   vault masked or not at all.
+- **The vault and the bill can't be time-travelled at all** (checked on prod, 2026-12-09). They
+  have a row filter (ADR 0014), and the vault also has column masks (ADR 0010). Databricks refuses
+  `VERSION AS OF` on such a table, even for the owner:
+  `ROW_LEVEL_SECURITY_COLUMN_MASK_FEATURE_NOT_SUPPORTED.TIME_TRAVEL`. So until `vacuumed`, the old
+  files there are in storage but out of reach of SQL; the exposure is the Bronze tables only.
+  `DESCRIBE HISTORY` and `VACUUM … DRY RUN` still work on both, so the `vacuum` step isn't
+  affected. The cost: a bad write to the vault or the bill can't be undone with time travel
+  (`RESTORE` is likely refused too; not tried). Both can be rebuilt instead: the vault from Bronze
+  by `pii_vault` (as after the dev incident of 2026-12-03), the bill by dbt.
 - `VACUUM` also deletes the Change Data Feed files of `bronze.meters` and `bronze.readings`, which
   hold the deleted rows as `delete` changes.
 - **Silver and Gold:** the materialized views keep old files in storage that the pipeline owns.
