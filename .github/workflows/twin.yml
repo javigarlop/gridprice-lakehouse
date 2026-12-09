@@ -7,10 +7,11 @@ name: Twin
 #   2. one more day, the daily run;
 #   3. the ODCS contracts, the Spark unit tests and the role tests;
 #   4. a GDPR erasure: erase, rebuild, verify;
-#   5. the re-delivery test (its own catalog).
+#   5. the re-delivery test (its own catalog), in a second job on its own runner, in parallel.
 # Runs fail on a failed run or a failed ERROR asset check (gridprice.twin_runs).
 #
-# About an hour, and the repo is private (counted minutes): weekly, on a PR labelled "twin", and
+# About 90 min for the main job and 40 for the re-delivery job (the runner is about twice as slow
+# as the laptop), and the repo is private (counted minutes): weekly, on a PR labelled "twin", and
 # by hand. Once the repo is public, run it on every PR (ADR 0019).
 on:
   schedule:
@@ -106,6 +107,43 @@ jobs:
           uv run python -m gridprice.twin_runs --job erasure_verify_job --after "$after" --timeout 1200
           make twin-erasure-audit
 
+      - name: Save the twin's logs
+        if: failure()
+        run: docker compose -f infra/compose/compose.yml logs --no-color > twin-logs.txt 2>&1
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: twin-logs
+          path: twin-logs.txt
+          retention-days: 7
+
+  # Its own catalog and data, so it needs nothing from the job above. Together they went past the
+  # 120 min limit in run 48334741824: everything else took 87 min, then this test about 35.
+  redelivery:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'twin') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'twin'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TWIN_OPENLINEAGE_URL: ""
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+
+      - name: Start the twin
+        run: |
+          make dbt-deps
+          make twin-up
+          for schedule in slo_job_schedule delivery_job_schedule; do
+            docker compose -f infra/compose/compose.yml exec -T dagster-webserver \
+              dagster schedule stop "$schedule" -w workspace.yaml
+          done
+
       - name: Re-delivery test
         run: make test-twin
 
@@ -115,6 +153,6 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: twin-logs
+          name: twin-logs-redelivery
           path: twin-logs.txt
           retention-days: 7
