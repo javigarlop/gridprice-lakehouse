@@ -48,8 +48,16 @@ jobs:
 
       - name: Start the twin
         run: |
+          echo "Runner: $(nproc) CPUs, $(free -h | awk '/^Mem:/ {print $2}') memory"
           make dbt-deps
           make twin-up
+          # Only the sensors start runs here, so each wait below sees the runs its delivery
+          # caused. The hourly SLO schedule fired on the empty catalog in the first CI run, and
+          # the wait took that failed run for the one after the pipeline.
+          for schedule in slo_job_schedule delivery_job_schedule; do
+            docker compose -f infra/compose/compose.yml exec -T dagster-webserver \
+              dagster schedule stop "$schedule" -w workspace.yaml
+          done
 
       - name: Generate ten delivery days
         run: |
