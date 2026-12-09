@@ -4,7 +4,8 @@ A row in ``pii.erasure_requests`` starts the job (a table update trigger): ``--s
 then a pipeline update that recomputes Silver and Gold from the cleaned Bronze tables, then
 ``--step verify``. The steps are in ``gridprice.erasure.flow``, shared with the twin; here they
 purge with ``REORG TABLE … APPLY (PURGE)`` after each ``DELETE``. Old table versions keep the
-person until ``VACUUM`` removes files older than the retention window.
+person until ``--step vacuum``, a task of the daily ingest job, runs ``VACUUM`` once the
+retention window has passed (ADR 0016).
 
 Runs as a job task only: the landing files are read through /Volumes.
 """
@@ -21,17 +22,19 @@ from pyspark.sql import SparkSession
 _script = globals().get("__file__") or sys.argv[0]
 sys.path.insert(0, str(Path(_script).resolve().parents[2]))
 
-from gridprice.erasure.flow import erase, verify  # noqa: E402
+from gridprice.erasure.flow import erase, vacuum, verify  # noqa: E402
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--catalog", required=True)
-    parser.add_argument("--step", required=True, choices=["erase", "verify"])
+    parser.add_argument("--step", required=True, choices=["erase", "verify", "vacuum"])
     args = parser.parse_args(argv)
     spark, landing_root = _spark(), Path(f"/Volumes/{args.catalog}/landing/raw")
     if args.step == "erase":
         erase(spark, args.catalog, landing_root, purge=True)
+    elif args.step == "vacuum":
+        vacuum(spark, args.catalog)
     else:
         verify(spark, args.catalog, landing_root)
 

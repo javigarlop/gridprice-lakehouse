@@ -75,3 +75,12 @@ resources:
           run_if: ALL_DONE
           pipeline_task:
             pipeline_id: ${resources.pipelines.gridprice.id}
+        # GDPR erasure, last step (ADR 0016): once a verified erasure is older than the 7-day
+        # retention window, VACUUM the tables it deleted from, so the old files that still hold
+        # the person are deleted too, and audit it as vacuumed. Not in the erasure job, whose only
+        # trigger is a new request. Independent of the other tasks; a no-op on most runs.
+        - task_key: erasure_vacuum
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gridprice/jobs/erasure.py
+            parameters: ["--catalog", "${var.catalog}", "--step", "vacuum"]
