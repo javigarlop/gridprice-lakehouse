@@ -1,0 +1,115 @@
+# ODCS contract for Silver day-ahead prices, tested with `datacontract test` like the others
+# (make contracts-twin, contracts-dev, contracts-prod). Its service level is enforced on the twin
+# by a Dagster asset check (gridprice.slo, ADR 0017).
+#
+# classification: public | internal | confidential | restricted (bronze_customers.odcs.yaml).
+# The prices are public: ENTSO-E publishes them on its Transparency Platform.
+apiVersion: v3.1.0
+kind: DataContract
+id: gridprice-silver-prices
+name: Silver prices
+version: 1.0.0
+status: active
+description:
+  purpose: >-
+    Day-ahead electricity prices per bidding zone (ES, NL, DE_LU) and 15-minute MTU, from the
+    ENTSO-E Transparency Platform; the newest fetch wins when a day is fetched again. Hourly
+    prices are spread over their four MTUs (source_mtu_minutes = 60).
+  usage: Input of Gold consumption cost, for DYNAMIC tariffs.
+  limitations: >-
+    A zone-day ENTSO-E never published has no rows (NL and DE_LU on 2026-11-21, the seed
+    known_price_gaps). On the twin and dev, prices arrive only when uploaded by hand.
+
+servers:
+  # The twin isn't Databricks: type databricks is how datacontract runs on a Spark session, here
+  # the twin's own, which reads the table through Unity Catalog OSS (ADR 0005).
+  - server: twin
+    type: databricks
+    catalog: gridprice_twin
+    schema: silver
+  - server: dev
+    type: databricks
+    catalog: gridprice_dev
+    schema: silver
+  - server: prod
+    type: databricks
+    catalog: gridprice_prod
+    schema: silver
+
+# Not a property datacontract-cli tests, so `make contracts-dev` isn't held to it.
+slaProperties:
+  - id: prices_availability
+    property: timeOfAvailability
+    value: "15:00"
+    unit: UTC
+    element: prices.delivery_date
+    driver: operational
+    description: >-
+      From 15:00 UTC, every bidding zone has the next day's prices. The day-ahead auction
+      publishes them at about 12:45 CET; the fetch runs at 13:30 UTC, a failed fetch is retried
+      twice, 10 minutes apart, and the ingest job loads the files within minutes.
+
+schema:
+  - name: prices
+    physicalName: prices
+    logicalType: object
+    description: One row per bidding zone and 15-minute MTU.
+    properties:
+      - name: bidding_zone
+        classification: public
+        logicalType: string
+        required: true
+        logicalTypeOptions:
+          pattern: ^(ES|NL|DE_LU)$
+      - name: delivery_date
+        classification: public
+        description: The market day the price is for, in the zone's local time.
+        logicalType: date
+        required: true
+      - name: mtu_start_utc
+        classification: public
+        logicalType: timestamp
+        required: true
+      - name: mtu_start_local
+        classification: public
+        description: Wall-clock time in the bidding zone's time zone (TIMESTAMP_NTZ).
+        logicalType: timestamp
+        required: true
+      - name: mtu_minutes
+        classification: public
+        logicalType: integer
+        required: true
+        logicalTypeOptions:
+          minimum: 15
+          maximum: 15
+      - name: price_eur_mwh
+        classification: public
+        description: Can be negative.
+        logicalType: number
+        required: true
+      - name: source_mtu_minutes
+        classification: public
+        description: The MTU ENTSO-E published the price for, 15 or 60 minutes.
+        logicalType: integer
+        required: true
+      - name: fetched_at_utc
+        classification: internal
+        logicalType: timestamp
+        required: true
+      - name: _source_file
+        classification: internal
+        logicalType: string
+        required: true
+      - name: _ingested_at
+        classification: internal
+        logicalType: timestamp
+        required: true
+    quality:
+      - type: sql
+        description: One row per zone and MTU.
+        query: >-
+          SELECT COUNT(*) FROM (
+            SELECT bidding_zone, mtu_start_utc FROM prices
+            GROUP BY bidding_zone, mtu_start_utc HAVING COUNT(*) > 1
+          ) AS duplicates
+        mustBe: 0

@@ -17,6 +17,7 @@ from gridprice_orchestration.erasure import (
 from gridprice_orchestration.governance import twin_grants
 from gridprice_orchestration.pii import customer_vault
 from gridprice_orchestration.pipeline import gridprice_pipeline, landing_sensor, pipeline_job
+from gridprice_orchestration.slo import hourly_slo_checks, slo_checks, slo_job
 
 defs = dg.Definitions(
     assets=[
@@ -27,8 +28,9 @@ defs = dg.Definitions(
         gridprice_dbt,
         twin_grants,
     ],
-    jobs=[pipeline_job, delivery_job, erasure_job, erasure_verify_job],
-    schedules=[daily_delivery],
+    asset_checks=[slo_checks],
+    jobs=[pipeline_job, delivery_job, erasure_job, erasure_verify_job, slo_job],
+    schedules=[daily_delivery, hourly_slo_checks],
     sensors=[landing_sensor, rebuild_after_erasure, verify_after_rebuild],
     resources={"dbt": dbt_resource},
 )

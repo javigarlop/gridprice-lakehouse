@@ -34,6 +34,37 @@ servers:
     catalog: gridprice_prod
     schema: gold
 
+# Service levels, enforced on the twin by Dagster asset checks (gridprice.slo, ADR 0017).
+# `latency` and `completeness` aren't properties datacontract-cli tests, so `make contracts-dev`,
+# where deliveries are by hand, isn't held to them.
+slaProperties:
+  - id: readings_latency
+    property: latency
+    value: 34
+    unit: h
+    element: consumption_cost.mtu_start_utc
+    driver: operational
+    description: >-
+      The newest reading's MTU ended at most 34 hours ago. The delivery at 06:30 UTC on day D
+      brings the readings of local day D-1, so they are in Gold by 08:00 UTC on D and stay the
+      newest until 08:00 UTC on D+1. A local day ends at 23:00 UTC (22:00 in summer), 33 to 34
+      hours before that.
+  - id: readings_completeness
+    property: completeness
+    value: 99
+    unit: percent
+    element: consumption_cost.mtu_start_utc
+    driver: analytics
+    description: >-
+      Each UTC day of the window has at least 99% of its expected readings: 96 per meter
+      installed that day. Readings can arrive up to 3 days late, so the window starts once a day
+      has settled.
+    customProperties:
+      - property: settledAfterDays
+        value: 4
+      - property: windowDays
+        value: 7
+
 schema:
   - name: consumption_cost
     physicalName: consumption_cost
