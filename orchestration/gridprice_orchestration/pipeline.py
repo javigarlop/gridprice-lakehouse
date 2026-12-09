@@ -157,8 +157,11 @@ def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.Materia
         ensure_schema(schema, comment)
     for spec in PIPELINE_SPECS:
         name = Path(spec).name
+        started = time.monotonic()
         returncode, output = run_spark_pipelines(spec)
         context.log.info(f"{name}:\n{output}")
+        # Read by gridprice.twin_runs, which prints the lines that start with "timing:".
+        context.log.info(f"timing: {name} {time.monotonic() - started:.0f} s")
         if returncode is None:
             raise dg.Failure(
                 f"spark-pipelines run of {name} timed out after {timeout_seconds()} s and was "
