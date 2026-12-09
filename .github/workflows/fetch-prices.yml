@@ -8,6 +8,9 @@ name: Fetch prices
 # 11:56 UTC, fetched 12-03 (too early for NL and DE_LU) and never fetched 12-02. Each fetch goes
 # to its own run=<UTC time>/ folder and Silver keeps the newest per zone and day, so fetching a
 # day again is harmless. A zone-day ENTSO-E never publishes fails the runs for 3 days in a row.
+# A scheduled run that starts before 13:30 Brussels time leaves tomorrow out: it isn't published
+# yet. The 12-08 and 12-09 runs started 11 to 14 hours late, after midnight, and failed on it.
+# Tomorrow then comes with the next run, or with a manual run (empty date) after 13:30.
 on:
   schedule:
     - cron: "30 13 * * *"
@@ -47,7 +50,9 @@ jobs:
         run: |
           if [ "$SCHEDULED" = true ]; then
             DATE="$(TZ=Europe/Brussels date -d yesterday +%F)"
-            DAYS=3
+            # Tomorrow's prices are published around 12:45 Brussels time.
+            if [ "$(TZ=Europe/Brussels date +%H%M)" -ge 1330 ]; then DAYS=3; else DAYS=2; fi
+            echo "Scheduled run: $DAYS days from $DATE"
           fi
           uv run python -m gridprice.ingestion.entsoe ${DATE:+--date "$DATE"} --days "$DAYS"
       # The steps below also run when the fetch failed, as long as it wrote files: if ENTSO-E had
