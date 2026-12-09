@@ -31,6 +31,8 @@ dev = [
     "databricks-connect~=18.2.0",
     "dbt-core==1.12.7",
     "dbt-databricks==1.13.1",
+    "presidio-analyzer==2.2.366",
+    "xx-ent-wiki-sm",
 ]
 
 [tool.ruff]
@@ -105,3 +107,6 @@ markers = [
 
 [tool.databricks.environment]
 environment_version = "5"
+
+[tool.uv.sources]
+xx-ent-wiki-sm = { url = "https://github.com/explosion/spacy-models/releases/download/xx_ent_wiki_sm-3.8.0/xx_ent_wiki_sm-3.8.0-py3-none-any.whl" }

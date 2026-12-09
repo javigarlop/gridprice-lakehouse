@@ -43,19 +43,23 @@ schema:
     description: One row per customer and month (dbt model monthly_bill).
     properties:
       - name: customer_id
+        classification: confidential
         logicalType: string
         required: true
       - name: country_code
+        classification: internal
         description: The customer's country; on Databricks a row filter shows each role its countries only.
         logicalType: string
         required: true
         logicalTypeOptions:
           pattern: ^(ES|NL|DE)$
       - name: billing_month
+        classification: internal
         description: First day of the calendar month, local time.
         logicalType: date
         required: true
       - name: days_billed
+        classification: internal
         description: Days with a contract and readings in the lakehouse.
         logicalType: integer
         required: true
@@ -63,35 +67,43 @@ schema:
           minimum: 0
           maximum: 31
       - name: readings
+        classification: internal
         logicalType: integer
         required: true
         logicalTypeOptions:
           minimum: 0
       - name: readings_without_cost
+        classification: internal
         logicalType: integer
         required: true
         logicalTypeOptions:
           minimum: 0
       - name: consumption_kwh
+        classification: internal
         logicalType: number
         required: true
       - name: kwh_without_cost
+        classification: internal
         logicalType: number
         required: true
       - name: energy_cost_eur
+        classification: internal
         description: Rounded to cents. Can be negative (negative dynamic prices).
         logicalType: number
         required: true
       - name: standing_charge_eur
+        classification: internal
         description: Rounded to cents.
         logicalType: number
         required: true
         logicalTypeOptions:
           minimum: 0
       - name: total_eur
+        classification: internal
         logicalType: number
         required: true
       - name: is_complete
+        classification: internal
         description: Every reading in the month has a cost.
         logicalType: boolean
         required: true

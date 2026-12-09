@@ -5,7 +5,7 @@
 DATABRICKS_PROFILE ?= gridprice
 export DATABRICKS_PROFILE
 
-.PHONY: help install lint format test cov audit check dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-twin-roles test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-grants twin-sql-as twin-erasure-request twin-erasure-verify twin-erasure-audit twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants probe-twin-grants probe-twin-erasure spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as erasure-tables erasure-request erasure-audit rotate-ci-secret validate deploy-dev deploy-prod
+.PHONY: help install lint format test cov audit check pii-scan dbt-deps dbt-dev dbt-prod dbt-twin elementary-report contracts-twin contracts-dev contracts-prod fetch-prices generate upload-synthetic-dev test-entsoe test-spark test-twin test-twin-roles test-databricks twin-up twin-smoke twin-heartbeat twin-deliver twin-pipeline twin-sql twin-grants twin-sql-as twin-erasure-request twin-erasure-verify twin-erasure-audit twin-logs twin-down spike-auto-cdc spike-auto-cdc-nouc spike-view-grants probe-twin-grants probe-twin-erasure spike-datacontract spike-datacontract-dev catalogs ci-identity roles role-profile sql-as erasure-tables erasure-request erasure-audit rotate-ci-secret validate deploy-dev deploy-prod
 
 help: ## Show available targets
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -62,6 +62,10 @@ generate: ## Generate synthetic tariffs, customers, meters and readings into lan
 	uv run python -m gridprice.ingestion.synthetic $(if $(DATE),--date $(DATE)) $(if $(DAYS),--days $(DAYS))
 
 SYNTHETIC_DATASETS := tariffs customers meters readings
+
+pii-scan: ## Fail on PII in landing/ that the ODCS contracts don't classify (LANDING=, ADR 0015)
+	uv run python -m gridprice.governance.pii_scan --landing $(or $(LANDING),landing)
+
 
 # Prod gets the same delivery from GitHub Actions (.github/workflows/generate-synthetic.yml).
 upload-synthetic-dev: ## Deliver synthetic days (DATE=, DAYS=) to the dev Volume, without erased customers
