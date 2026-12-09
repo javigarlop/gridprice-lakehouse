@@ -196,6 +196,8 @@ services:
       # Gold (gridprice_orchestration.dbt_models, .governance). dbt writes under DBT_TARGET_PATH.
       - ../../dbt:/opt/gridprice/dbt:ro
       - ../../governance:/opt/gridprice/governance:ro
+      # The ODCS contracts, whose service levels the SLO asset checks read (ADR 0017).
+      - ../../contracts:/opt/gridprice/contracts:ro
       # The twin's landing area, laid out like the prod Volume. Written by make twin-deliver and
       # by the synthetic_delivery asset (gridprice_orchestration.delivery), so not read-only.
       - ../../.twin/landing:/twin/landing
