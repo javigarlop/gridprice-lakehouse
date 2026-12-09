@@ -82,8 +82,18 @@ Made with the project owner on 2026-12-09.
   after the first load `readings_latency` fails by design: 40.1 h in run `48326186694`, where
   completeness passed. The workflow waits for that `slo_job` with `--ignore-checks` (a failed run
   still fails), and the daily run's checks count.
-- The weekly run is about 250 minutes a month, plus the labelled PRs, next to the other
-  workflows' roughly 500. Once the repo is public (Phase 6), standard runners are free, and the
+- **The re-delivery test runs in a job of its own, in parallel.** In run `48334741824` every
+  other step passed in 87 min: twin up 4.3, first load 19.8 (pipeline 16.8), daily run 21.4
+  (pipeline 18.5, SLOs all passing), contracts 2.8, Spark tests 1.8, role tests 6.3, erasure 30.3.
+  Then the re-delivery test hit the job's 120 min limit 33 min in (about 16 min on the laptop).
+  The runner is about twice as slow as the laptop. The test uses its own catalog and data, so it
+  needs nothing from the main job.
+- **One day costs about as much as ten.** Bronze's streaming tables read only new files, but
+  Silver and Gold are materialized views, which open-source `spark-pipelines` rebuilds in full on
+  every run, and dbt's marts are tables. So the twin's run time grows with the whole history, not
+  with the delivery.
+- A run is about 130 runner minutes (two jobs), so the weekly run is about 560 minutes a month,
+  plus the labelled PRs, next to the other workflows' roughly 500. Once the repo is public (Phase 6), standard runners are free, and the
   twin should run on every PR.
 - Validation as `gridprice-ci` needs that principal to read the other service principals (the
   bundle's `lookup` variables). The first PR run shows whether it can.
