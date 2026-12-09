@@ -55,8 +55,8 @@ test-twin-roles: twin-up twin-role-cache ## Test what each role reads on the twi
 test-databricks: ## Run the tests that use Databricks Connect on serverless (profile $(DATABRICKS_PROFILE))
 	uv run pytest -m databricks
 
-fetch-prices: ## Fetch day-ahead prices into landing/ (DATE=YYYY-MM-DD, default tomorrow)
-	ENTSOE_API_KEY=$(ENTSOE_API_KEY) uv run python -m gridprice.ingestion.entsoe $(if $(DATE),--date $(DATE))
+fetch-prices: ## Fetch day-ahead prices into landing/ (DATE=YYYY-MM-DD, default tomorrow; SYNTHETIC=1 needs no token)
+	ENTSOE_API_KEY=$(ENTSOE_API_KEY) uv run python -m gridprice.ingestion.entsoe $(if $(DATE),--date $(DATE)) $(if $(SYNTHETIC),--synthetic)
 
 generate: ## Generate synthetic tariffs, customers, meters and readings into landing/ (DATE=, DAYS=)
 	uv run python -m gridprice.ingestion.synthetic $(if $(DATE),--date $(DATE)) $(if $(DAYS),--days $(DAYS))

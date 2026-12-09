@@ -214,7 +214,8 @@ services:
       # with-uc-token.sh adds the OpenLineage listener to this container's Spark config, so every
       # Spark run here (the pipeline, dbt's session, the vault) sends lineage to Marquez. With the
       # lineage profile down, the events are dropped with a log line; no run fails (ADR 0018).
-      OPENLINEAGE_URL: http://marquez:5000
+      # CI sets TWIN_OPENLINEAGE_URL to empty: no listener, no Marquez (ADR 0019).
+      OPENLINEAGE_URL: ${TWIN_OPENLINEAGE_URL-http://marquez:5000}
     ports:
       - "127.0.0.1:4041:4040"
     # Raised from 1.5g (2026-12-01): a run's Spark JVM died at 1.5g (cause not confirmed) and the

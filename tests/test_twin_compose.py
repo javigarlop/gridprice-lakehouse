@@ -109,4 +109,6 @@ def test_lineage_is_opt_in_and_published_on_localhost_only(services: dict[str, A
         assert services[name]["profiles"] == ["lineage"], name
         for port in services[name].get("ports", []):
             assert str(port).startswith("127.0.0.1:"), f"{name} publishes {port}"
-    assert services["dagster-code"]["environment"]["OPENLINEAGE_URL"] == "http://marquez:5000"
+    # Marquez by default; CI empties it with TWIN_OPENLINEAGE_URL= (ADR 0019).
+    url = services["dagster-code"]["environment"]["OPENLINEAGE_URL"]
+    assert url == "${TWIN_OPENLINEAGE_URL-http://marquez:5000}"
