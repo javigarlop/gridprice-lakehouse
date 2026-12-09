@@ -142,3 +142,14 @@ def test_runs_reads_the_graphql_answer_oldest_first(monkeypatch: pytest.MonkeyPa
 def test_runs_refuses_urls_that_are_not_http() -> None:
     with pytest.raises(ValueError, match="not an HTTP URL"):
         twin_runs.runs("pipeline_job", 0, url="file:///etc/passwd")
+
+
+def test_ignore_checks_still_fails_on_a_failed_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    failed_check = [Check("readings_latency", success=False, severity="ERROR")]
+    monkeypatch.setattr(twin_runs, "checks", lambda _: failed_check)
+    args = ["--job", "slo_job", "--after", "5", "--ignore-checks"]
+
+    monkeypatch.setattr(twin_runs, "wait", lambda *_, **__: [_run("SUCCESS")])
+    assert twin_runs.main(args) == 0
+    monkeypatch.setattr(twin_runs, "wait", lambda *_, **__: [_run("FAILURE")])
+    assert twin_runs.main(args) == 1

@@ -136,6 +136,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--job", required=True)
     parser.add_argument("--after", type=float, required=True, help="epoch seconds")
     parser.add_argument("--timeout", type=float, default=3600, help="seconds")
+    parser.add_argument(
+        "--ignore-checks",
+        action="store_true",
+        help="print failed checks but don't fail on them (a backfill, judged by a later run)",
+    )
     args = parser.parse_args(argv)
 
     found = wait(args.job, args.after, args.timeout)
@@ -146,7 +151,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         for check in results:
             mark = "PASS" if check.success else f"FAIL ({check.severity})"
             print(f"  check {check.name}: {mark}")
-        if run.status != "SUCCESS" or any(check.fails_ci for check in results):
+        checks_fail = not args.ignore_checks and any(check.fails_ci for check in results)
+        if run.status != "SUCCESS" or checks_fail:
             failed += 1
     if failed:
         print(f"{args.job}: {failed} of {len(found)} run(s) failed", file=sys.stderr)
