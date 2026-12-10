@@ -17,8 +17,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import dagster as dg
-from pyspark.sql import SparkSession
-from pyspark.sql import functions as F
 from twin_uc import CATALOG, ensure_schema
 
 from gridprice.lineage import LANDING_PREFIX, declared_events, send
@@ -175,27 +173,13 @@ def gridprice_pipeline(context: dg.AssetExecutionContext) -> Iterator[dg.Materia
     send_declared_lineage(context)
     context.log.info(f"timing: declared lineage {time.monotonic() - started:.0f} s")
 
-    started = time.monotonic()
-    spark = SparkSession.builder.appName("pipeline-counts").getOrCreate()
-    context.log.info(f"timing: counts session {time.monotonic() - started:.0f} s")
-    started = time.monotonic()
-    try:
-        for spec in SPECS:
-            name = ".".join([CATALOG, *spec.key.path])
-            df = spark.table(name)
-            # One pass per table: the row count and, where there is one, the distinct source
-            # files (Gold has no _source_file: its rows come from several Silver tables).
-            counts = [F.count(F.lit(1)).alias("rows")]
-            if "_source_file" in df.columns:
-                counts.append(F.countDistinct("_source_file").alias("files"))
-            row = df.agg(*counts).first()
-            metadata: dict[str, str | int] = (
-                {"table": name, **row.asDict()} if row else {"table": name}
-            )
-            yield dg.MaterializeResult(asset_key=spec.key, metadata=metadata)
-    finally:
-        spark.stop()
-    context.log.info(f"timing: row counts {time.monotonic() - started:.0f} s")
+    # No row counts: opening the 16 tables through Spark and UC OSS costs 2-3 s each, empty or
+    # not, about 3 min per pipeline run on the CI runner (Twin run 48495769747). Nothing read
+    # them; dbt tests, the contracts and the SLOs check the counts that matter.
+    for spec in SPECS:
+        yield dg.MaterializeResult(
+            asset_key=spec.key, metadata={"table": ".".join([CATALOG, *spec.key.path])}
+        )
 
 
 # One job, like the Databricks ingest job: the pipeline, then the vault after Bronze customers
