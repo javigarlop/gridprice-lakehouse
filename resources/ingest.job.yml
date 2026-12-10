@@ -67,14 +67,66 @@ resources:
               - "${var.auditor_principal}"
               - "--analyst-es"
               - "${var.analyst_es_principal}"
+        # The one pipeline (Free Edition allows one) runs as two updates, so a condition
+        # can sit between Silver and Gold. This first update refreshes every Bronze and
+        # Silver dataset, private *_checked ones included; tests/test_ingest_job.py fails
+        # when a dataset in src/gridprice/pipelines/ is in neither update.
         # ALL_DONE: the pipeline runs even if COPY INTO fails, so prices and readings
         # still load; Silver customers then use the previous snapshot.
-        - task_key: bronze
+        - task_key: bronze_silver
           depends_on:
             - task_key: bronze_customers
           run_if: ALL_DONE
           pipeline_task:
             pipeline_id: ${resources.pipelines.gridprice.id}
+            refresh_selection:
+              - tariffs
+              - prices
+              - meters
+              - readings
+              - tariffs_checked
+              - customers_checked
+              - meters_checked
+              - prices_checked
+              - readings_checked
+              - silver.tariffs
+              - silver.tariffs_quarantine
+              - silver.customers
+              - silver.customers_quarantine
+              - silver.meters
+              - silver.meters_quarantine
+              - silver.prices
+              - silver.prices_quarantine
+              - silver.readings
+              - silver.readings_quarantine
+        # The share of the newest delivery's readings that Silver quarantined, as the task
+        # value quarantine_pct (gridprice.jobs.quarantine_gate). Never fails on a high share.
+        - task_key: quarantine_gate
+          depends_on:
+            - task_key: bronze_silver
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/gridprice/jobs/quarantine_gate.py
+            parameters: ["--catalog", "${var.catalog}"]
+        # Gold only when the delivery looks sane: a share above quarantine_max_pct (about
+        # 5x the 0.18% measured on dev, 2026-12-10) means a broken delivery, and Gold keeps the previous
+        # run's rows instead (RUNBOOK.md, "Quarantine spike"). The run still succeeds,
+        # with gold shown as skipped. Numeric comparison, so "0.1783" <= "1" is true.
+        - task_key: gold_allowed
+          depends_on:
+            - task_key: quarantine_gate
+          condition_task:
+            left: "{{tasks.quarantine_gate.values.quarantine_pct}}"
+            op: LESS_THAN_OR_EQUAL
+            right: "${var.quarantine_max_pct}"
+        - task_key: gold
+          depends_on:
+            - task_key: gold_allowed
+              outcome: "true"
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.gridprice.id}
+            refresh_selection:
+              - gold.consumption_cost
         # GDPR erasure, last step (ADR 0016): once a verified erasure is older than the 7-day
         # retention window, VACUUM the tables it deleted from, so the old files that still hold
         # the person are deleted too, and audit it as vacuumed. Not in the erasure job, whose only

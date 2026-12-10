@@ -20,6 +20,11 @@ sync:
 variables:
   catalog:
     description: Unity Catalog catalog for this environment
+  quarantine_max_pct:
+    description: >-
+      Highest share (%) of the newest delivery's readings Silver may quarantine before the
+      ingest job skips Gold (resources/ingest.job.yml); dev's newest delivery quarantined 0.18% (2026-12-10)
+    default: "1"
   ci_principal:
     description: Application ID of the gridprice-ci service principal (make ci-identity)
     lookup:
