@@ -103,6 +103,12 @@ each row breaks in `_rejections` (`src/gridprice/rules/silver.yml`). Gold never 
 quarantined row; a reading whose meter, contract, tariff or price is missing gets a
 `cost_status` other than `ok` instead.
 
+On Databricks the ingest job also guards Gold: when more than `quarantine_max_pct` (1%) of the
+newest delivery's readings are quarantined, the `gold_allowed` condition is false and the `gold`
+task shows as skipped. The run still succeeds, and `gold.consumption_cost` keeps the previous
+run's rows. The `quarantine_gate` task's output gives the day and the share. Once the cause is
+fixed, the next delivery (or `databricks bundle run ingest`) refreshes Gold again.
+
 **Where to look:** which rules, and how many rows:
 
 ```sql
