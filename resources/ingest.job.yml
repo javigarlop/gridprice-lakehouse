@@ -26,11 +26,21 @@ resources:
         - environment_key: default
           spec:
             environment_version: "5"
+      # Retries (PLAN.md Phase 6): every task is safe to run again. COPY INTO skips files it
+      # loaded, the vault MERGE and the governance SQL re-apply to the same state, the gate only
+      # reads, and the vacuum step audits last and only requests not vacuumed yet. Python tasks
+      # retry twice after a minute, for a serverless start or a transient error. Pipeline tasks
+      # retry 3 times 10 minutes apart, as the erasure job's recompute does: a pipeline runs one
+      # update at a time, so an erasure recompute that starts between bronze_silver and gold
+      # makes the next update fail until it's done. tests/test_ingest_job.py checks every task
+      # except the condition, which has nothing to retry.
       tasks:
         # Customers load with COPY INTO, a SQL command that can't run inside the
         # declarative pipeline. It runs first: Silver customers and meters in the
         # pipeline read bronze.customers, so they see the same day's snapshot.
         - task_key: bronze_customers
+          max_retries: 2
+          min_retry_interval_millis: 60000
           environment_key: default
           spark_python_task:
             python_file: ../src/gridprice/jobs/bronze_customers.py
@@ -40,6 +50,8 @@ resources:
         # can delete from it (gridprice.pii.vault). Runs next to the pipeline, which never
         # reads it; skipped when COPY INTO fails, so the vault keeps the previous day.
         - task_key: pii_vault
+          max_retries: 2
+          min_retry_interval_millis: 60000
           depends_on:
             - task_key: bronze_customers
           environment_key: default
@@ -50,6 +62,8 @@ resources:
         # countries each role sees (governance/databricks/, ADR 0010, ADR 0014). Every run, so a rebuilt vault is masked again; re-applying changes
         # nothing. ALL_DONE: even when pii_vault fails, the vault from the last run exists.
         - task_key: governance
+          max_retries: 2
+          min_retry_interval_millis: 60000
           depends_on:
             - task_key: pii_vault
           run_if: ALL_DONE
@@ -74,6 +88,8 @@ resources:
         # ALL_DONE: the pipeline runs even if COPY INTO fails, so prices and readings
         # still load; Silver customers then use the previous snapshot.
         - task_key: bronze_silver
+          max_retries: 3
+          min_retry_interval_millis: 600000
           depends_on:
             - task_key: bronze_customers
           run_if: ALL_DONE
@@ -102,6 +118,8 @@ resources:
         # The share of the newest delivery's readings that Silver quarantined, as the task
         # value quarantine_pct (gridprice.jobs.quarantine_gate). Never fails on a high share.
         - task_key: quarantine_gate
+          max_retries: 2
+          min_retry_interval_millis: 60000
           depends_on:
             - task_key: bronze_silver
           environment_key: default
@@ -120,6 +138,8 @@ resources:
             op: LESS_THAN_OR_EQUAL
             right: "${var.quarantine_max_pct}"
         - task_key: gold
+          max_retries: 3
+          min_retry_interval_millis: 600000
           depends_on:
             - task_key: gold_allowed
               outcome: "true"
@@ -132,6 +152,8 @@ resources:
         # the person are deleted too, and audit it as vacuumed. Not in the erasure job, whose only
         # trigger is a new request. Independent of the other tasks; a no-op on most runs.
         - task_key: erasure_vacuum
+          max_retries: 2
+          min_retry_interval_millis: 60000
           environment_key: default
           spark_python_task:
             python_file: ../src/gridprice/jobs/erasure.py

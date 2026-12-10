@@ -42,6 +42,18 @@ def test_the_second_update_refreshes_gold_only() -> None:
     assert set(tasks()["gold"]["pipeline_task"]["refresh_selection"]) == datasets("gold")
 
 
+def test_every_task_but_the_condition_retries() -> None:
+    for key, task in tasks().items():
+        if "condition_task" in task:
+            assert "max_retries" not in task, key
+            continue
+        assert task.get("max_retries", 0) >= 1, key
+        assert task.get("min_retry_interval_millis", 0) >= 60_000, key
+        if "pipeline_task" in task:
+            # Long enough for an erasure recompute holding the pipeline to finish.
+            assert task["min_retry_interval_millis"] >= 600_000, key
+
+
 def test_gold_runs_only_on_the_condition_s_true_branch() -> None:
     all_tasks = tasks()
     assert all_tasks["gold"]["depends_on"] == [{"task_key": "gold_allowed", "outcome": "true"}]
