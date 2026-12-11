@@ -2,8 +2,10 @@
 -- (seed known_price_gaps). Returns one row per zone, day and status that breaks it.
 --
 -- An error on prod only. Dev and the twin get prices only for the days uploaded by hand, so a gap
--- there is expected: a warning, still listed in the output.
-{{ config(severity='error' if target.name == 'prod' else 'warn') }}
+-- there is expected: a warning, still listed in the output. Prod is told by its catalog, not by the
+-- target name: the ingest job's dbt task runs with a profile Databricks generates, whose target
+-- name isn't ours.
+{{ config(severity='error' if target.get('catalog') == 'gridprice_prod' else 'warn') }}
 
 select
     cost.bidding_zone,
