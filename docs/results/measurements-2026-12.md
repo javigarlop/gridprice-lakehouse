@@ -157,7 +157,7 @@ Source: `pii.erasure_audit` (`make erasure-audit ENV=dev|prod`) and the twin's D
 | Databricks dev | C000003 | 6.3 min | pending (window opens 2026-12-15) |
 | Databricks prod | C000002 | 7.0 min | 10,463.5 min, 7.3 days |
 | Twin, laptop | C000003 | 16.9 min | n/a: the twin rebuilds instead (ADR 0013) |
-| Twin, CI runner | C000002 | 30.6 min (erase 6.6, rebuild 19.6, verify 4.4) | n/a |
+| Twin, CI runner | C000002 | GitHub step 20.2 min (`erasure_job` 3.4, rebuild `pipeline_job` 9.0, `erasure_verify_job` 2.5), run 48844432640 | n/a |
 
 Both vacuums were started by hand with `--only erasure_vacuum` once the 168-hour window had passed:
 dev run `438726069324042` (dev has no trigger), prod run `419851379110863` (window opened 10:55,
@@ -203,5 +203,22 @@ minutes count against GitHub Free's 2,000 a month (ADR 0019).
 |---|---|---|---|
 | 48362094129 | both jobs green | 84 min wall, ~132 runner min | `pipeline_job` 19.6–23.7 min, with the row counts |
 | 48495769747 | both jobs green | twin job 103 min (timeout 120) | the counts took 181 s per pipeline run |
+| **48844432640** | both jobs green | **59.4 min wall, ~96 runner min** (twin 59.4, redelivery 36.2) | first run without the row counts (PR #66), by hand on `main` `4947d3b`, 2026-12-11 |
 
-**Pending:** a Twin run after PR #66 (row counts removed, about 9 min expected back per run).
+Run 48844432640, per step (GitHub step times; Dagster run times from the log's `timing` lines):
+
+| Step | Minutes | Dagster runs inside |
+|---|---|---|
+| Start the twin | 3.8 | |
+| First load (ten days) | 12.5 | `pipeline_job` 10.0 (pipeline 5.9, vault 1.1, dbt 2.3), `slo_job` 1.0 |
+| Daily run (one more day) | 14.3 | `pipeline_job` **11.5** (pipeline 7.1, vault 0.9, dbt 2.8), `slo_job` 1.0 |
+| Contracts | 2.1 | |
+| Spark unit tests | 1.4 | |
+| Role tests | 4.7 | |
+| GDPR erasure | 20.2 | `erasure_job` 3.4, rebuild `pipeline_job` 9.0, `erasure_verify_job` 2.5 |
+| Re-delivery test (own job) | 31.8 | after 4.1 to start its twin |
+
+The daily `pipeline_job` went from 19.6–23.7 min to 11.5 min, and its pipeline step from 13–16 to
+7.1. The counts measured 181 s per pipeline run, so they explain about 3 min of that per run;
+the rest of the difference is not explained by this change (runner variance between runs is not
+measured).

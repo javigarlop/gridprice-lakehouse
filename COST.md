@@ -13,8 +13,8 @@ work would cost on a paid workspace.
 
 | | Databricks (prod) | Twin (laptop) | Twin (CI) |
 |---|---|---|---|
-| One daily run | 0.86–1.10 DBU, **$0.30–0.39** (dbt not included) | $0 | about 130 runner minutes per workflow run |
-| Runtime | 2.0–4.1 min | 11.3 min | 19.6–23.7 min per pipeline run (before the row counts were removed) |
+| One daily run | 0.86–1.10 DBU, **$0.30–0.39** (dbt not included) | $0 | about 96 runner minutes per workflow run |
+| Runtime | 2.0–4.1 min | 11.3 min | 11.5 min per daily pipeline run |
 | Memory | serverless, not visible | **3.0 GB peak**, 0.7 GB idle | runner has 7.7 GiB |
 | Per day | **$0.39–0.69** on quiet days (1–2 runs) | | weekly, not daily |
 | Data | 7.9M readings, 44 days, 1,999 customers | the same generator, its own days | 10 delivery days |
@@ -67,9 +67,9 @@ limit without an OOM kill, so the kernel is reclaiming cache there.
 
 **In CI** the whole twin runs on a GitHub-hosted runner (2 CPUs, 7.7 GiB): a fresh catalog,
 10 synthetic delivery days, a daily run, contracts, role tests, an erasure and the re-delivery
-test. Run 48362094129 took 84 min wall and about 132 runner minutes across its two parallel
-jobs; run 48495769747's twin job took 103 min. Both ran before the per-run row counts were
-dropped. It runs weekly, on the `twin` label and by hand. The repository is private for now, so
+test. The latest run (48844432640) took 59.4 min wall and about 96 runner minutes across its two
+parallel jobs; the daily pipeline run in it took 11.5 min. Earlier runs, with per-run row counts
+since dropped, took 84 min wall (twin job up to 103). It runs weekly, on the `twin` label and by hand. The repository is private for now, so
 those minutes count against GitHub Free's 2,000 a month; once it is public, standard
 GitHub-hosted runners are free.
 
@@ -101,6 +101,6 @@ Ten times the customers (20,000): about 1.8M readings a day instead of the measu
 - **Twin:** open-source `spark-pipelines` rebuilds Silver and Gold in full on every run, and the
   code server already uses 90% of its memory limit. It would need a larger limit, or tuned Spark
   memory, before 10× data.
-- **CI:** the twin job took up to 103 min (before the row counts were dropped) against the
-  120-minute timeout the workflow sets. At 10× data, CI would need fewer delivery days or a
-  larger runner.
+- **CI:** the twin job now takes 59 min against the 120-minute timeout the workflow sets, and a
+  daily twin run rebuilds Silver and Gold in full. At 10× data, CI would likely need fewer
+  delivery days or a larger runner.
