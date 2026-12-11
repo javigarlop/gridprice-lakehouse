@@ -26,6 +26,14 @@ resources:
         - environment_key: default
           spec:
             environment_version: "5"
+        # The dbt task's own environment: the dbt-core and dbt-databricks pins of pyproject.toml,
+        # so the job builds the marts with the versions make dbt-prod uses.
+        - environment_key: dbt
+          spec:
+            environment_version: "5"
+            dependencies:
+              - dbt-core==1.12.7
+              - dbt-databricks==1.13.1
       # Retries (PLAN.md Phase 6): every task is safe to run again. COPY INTO skips files it
       # loaded, the vault MERGE and the governance SQL re-apply to the same state, the gate only
       # reads, and the vacuum step audits last and only requests not vacuumed yet. Python tasks
@@ -147,6 +155,27 @@ resources:
             pipeline_id: ${resources.pipelines.gridprice.id}
             refresh_selection:
               - gold.consumption_cost
+        # The marts (dbt/): the bill and Elementary's results, with every dbt test, on the SQL
+        # warehouse. Until 2026-12-11 they were refreshed only by make dbt-prod by hand. After Gold:
+        # when the condition skips Gold, this task is skipped too, and the bills keep the previous
+        # run's rows. No profiles_directory: with a warehouse_id, Databricks writes the profile and
+        # gives dbt a token for the run-as identity, so no secret is stored (the committed
+        # dbt/profiles.yml is the laptop's). dbt deps first: dbt_packages/ isn't synced (git-ignored).
+        # One retry, for a warehouse that fails to start; a failed dbt test fails again.
+        - task_key: dbt
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          depends_on:
+            - task_key: gold
+          environment_key: dbt
+          dbt_task:
+            project_directory: ../dbt
+            warehouse_id: ${var.warehouse_id}
+            catalog: ${var.catalog}
+            schema: marts
+            commands:
+              - dbt deps
+              - dbt build
         # GDPR erasure, last step (ADR 0016): once a verified erasure is older than the 7-day
         # retention window, VACUUM the tables it deleted from, so the old files that still hold
         # the person are deleted too, and audit it as vacuumed. Not in the erasure job, whose only

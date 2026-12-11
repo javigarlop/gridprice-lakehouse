@@ -13,7 +13,7 @@ config-version: 2
 
 model-paths: [models]
 seed-paths: [seeds]
-test-paths: [tests]
+test-paths: [data_tests]
 macro-paths: [macros]
 
 clean-targets: [target, dbt_packages]
