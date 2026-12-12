@@ -99,8 +99,55 @@ GROUP BY 1 ORDER BY 1;
 -- USD: the same rows joined to system.billing.list_prices on sku_name and the price's time range.
 ```
 
-**Pending:** the dbt task's warehouse DBUs per run. The task was added to the job on 2026-12-11
-(PR #67); its first file-arrival run is the first one to measure.
+### The dbt task (from 2026-12-11)
+
+The `dbt` task joined the ingest job on 2026-12-11 (PR #67). It is billed in two places: the dbt
+CLI runs on serverless job compute (product JOBS, under the run's `job_run_id`, with the Python
+tasks; billing has no per-task split), and the SQL it sends runs on the Serverless Starter
+Warehouse (`f86598b702f46c43`, 2X-Small, auto-stop 10 min; product SQL, billed to the warehouse
+and not to a job run). Queried 2026-12-12 09:50 UTC; billing then reached 2026-12-12 07:00.
+
+**First file-arrival run with dbt:** `442895232348401`, started 2026-12-11 23:50:44, SUCCESS;
+whole job 6.74 min, `dbt` task 23:55:23, 2.09 min. The second, `481448490418833` (2026-12-12
+06:45:43, SUCCESS, whole job 5.57 min, `dbt` 1.98 min), was not yet fully billed when queried.
+
+| Part | Product | DBU | List price | USD |
+|---|---|---|---|---|
+| Python tasks + dbt CLI | JOBS | 0.767 | 0.35 | 0.268 |
+| Pipeline (2 updates, `b159f6d6`, `73214dbe`) | DLT | 0.640 | 0.35 | 0.224 |
+| SQL warehouse (hours 23:00 and 00:00: 0.246 + 0.530) | SQL | 0.776 | 0.70 | 0.543 |
+| **Run** | | **2.183** | | **1.035** |
+
+- **The warehouse DBUs are dbt's alone.** Query history (`/api/2.0/sql/history/queries`,
+  warehouse `f86598b702f46c43`, 12-11 23:00 to 12-12 00:50) has 269 queries, all with
+  `query_source.job_info.job_id` = the ingest job; they ran 23:56:17 to 23:57:21, 199.5 s of
+  summed duration. No other SQL usage in billing from 12-11 19:00 to 12-12 06:00.
+- **About a minute of queries is billed as 0.776 DBU.** Most of the billed warehouse time is
+  likely start-up and the 10-minute auto-stop idle after the last query (not measured on its own).
+- **The dbt CLI's job compute** can only be estimated: the run's JOBS DBUs (0.767) less the
+  Python tasks of runs without dbt (0.37–0.54 per run: 12-05 0.521, 12-06 0.506, 12-07 0.540,
+  12-11 0.367) gives **0.23–0.40 DBU**.
+
+So a run with dbt costs about **$1.04 at list price, against $0.30–0.39 without it**, and the
+warehouse is 52% of that.
+
+```sql
+SELECT usage_metadata.job_run_id, billing_origin_product, round(sum(usage_quantity), 3)
+FROM system.billing.usage
+WHERE usage_metadata.job_id = '795299703480640' AND usage_date >= '2026-12-11'
+GROUP BY ALL ORDER BY 1;
+
+SELECT usage_metadata.dlt_update_id, min(usage_start_time), round(sum(usage_quantity), 3)
+FROM system.billing.usage
+WHERE usage_metadata.dlt_pipeline_id = 'd9e8e89e-e36a-4d42-b002-e8dec45b2988'
+  AND usage_date >= '2026-12-11'
+GROUP BY 1 ORDER BY 2;
+
+SELECT usage_start_time, usage_metadata.warehouse_id, round(sum(usage_quantity), 3)
+FROM system.billing.usage
+WHERE billing_origin_product = 'SQL' AND usage_date >= '2026-12-11'
+GROUP BY ALL ORDER BY 1;
+```
 
 ## 2. Databricks: runtimes
 
