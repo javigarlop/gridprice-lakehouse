@@ -188,7 +188,7 @@ the job's first deploy ([ADR 0011](docs/adr/0011-gdpr-erasure-on-databricks.md))
 
 ## Decisions
 
-22 architecture decision records in [`docs/adr/`](docs/adr/). The ones that explain the design
+23 architecture decision records in [`docs/adr/`](docs/adr/). The ones that explain the design
 best:
 
 - [0003](docs/adr/0003-auto-cdc-on-the-twin.md): no AUTO CDC on the twin
@@ -200,6 +200,8 @@ best:
 - [0021](docs/adr/0021-unity-catalog-on-databricks-vs-uc-oss.md): Unity Catalog on Databricks vs
   UC OSS
 - [0022](docs/adr/0022-dagster-vs-airflow-on-the-twin.md): Dagster, not Airflow, on the twin
+- [0023](docs/adr/0023-delta-and-uc-oss-vs-iceberg-and-polaris.md): Delta and UC OSS, not Iceberg and
+  Polaris, so the twin matches production
 
 ## Layout
 
