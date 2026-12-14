@@ -188,7 +188,7 @@ the job's first deploy ([ADR 0011](docs/adr/0011-gdpr-erasure-on-databricks.md))
 
 ## Decisions
 
-24 architecture decision records in [`docs/adr/`](docs/adr/). The ones that explain the design
+25 architecture decision records in [`docs/adr/`](docs/adr/). The ones that explain the design
 best:
 
 - [0003](docs/adr/0003-auto-cdc-on-the-twin.md): no AUTO CDC on the twin
@@ -204,6 +204,8 @@ best:
   Polaris, so the twin matches production
 - [0024](docs/adr/0024-declarative-pipelines-vs-notebooks-vs-airflow-and-dbt.md): declarative
   pipelines up to Gold, dbt for the marts, a Lakeflow Job around them
+- [0025](docs/adr/0025-right-to-erasure-vs-time-travel.md): right to erasure vs time travel:
+  delete, purge and `VACUUM` after 7 days, not crypto-shredding
 
 ## Layout
 
