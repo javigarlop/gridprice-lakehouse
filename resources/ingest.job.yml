@@ -1,13 +1,13 @@
 # Spike 5 (PLAN.md §5, Phase 1): start the pipeline when new files
 # land in the Volume, instead of on a schedule.
-# The dev target pauses every trigger (presets.trigger_pause_status), so the
-# spike sets pause_status explicitly to test it there.
+# Paused since 2026-12-15: the project is finished and the daily deliveries are off.
+# Set UNPAUSED (on both jobs) and deploy to run it again.
 resources:
   jobs:
     ingest:
       name: gridprice-ingest-${bundle.target}
       trigger:
-        pause_status: UNPAUSED
+        pause_status: PAUSED
         file_arrival:
           # Every delivery: prices, and the synthetic tariffs, customers, meters and
           # readings (2026-12-03; prices/ only left a delivery unloaded until the next

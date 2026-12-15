@@ -1,13 +1,13 @@
 # GDPR erasure (PLAN.md §4, ADR 0011): an INSERT into pii.erasure_requests starts this job
 # (make erasure-request). The job writes to erased_customers and erasure_audit, never to the
-# requests table, so it can't trigger itself. Like the ingest job, it unpauses its own trigger
-# on dev (the dev preset pauses every trigger).
+# requests table, so it can't trigger itself. Paused since 2026-12-15, like the ingest job:
+# set UNPAUSED and deploy to run it again.
 resources:
   jobs:
     erasure:
       name: gridprice-erasure-${bundle.target}
       trigger:
-        pause_status: UNPAUSED
+        pause_status: PAUSED
         table_update:
           table_names:
             - ${var.catalog}.pii.erasure_requests
