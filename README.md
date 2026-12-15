@@ -165,6 +165,9 @@ why tests run on the twin and DBUs are spent on production only.
 - **Daily data:** the ENTSO-E price fetch (with a retry workflow) and the synthetic delivery, both
   uploaded to the prod Volume.
 
+The project is finished: since 2026-12-15 the scheduled workflows are disabled and the Databricks
+jobs' triggers are paused, so the data stops on that day. `CI` still runs on every PR and push.
+
 Deploys stay manual (`make deploy-dev`, `make deploy-prod`), as the owner.
 
 ## Run it
