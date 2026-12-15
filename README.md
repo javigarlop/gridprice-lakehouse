@@ -58,6 +58,8 @@ On the twin, Dagster plays the job's part: a sensor watches the landing folder a
 pipeline with open-source `spark-pipelines`, then the vault, dbt and the grants. It has no
 quarantine gate.
 
+![Dagster asset graph of the twin, from the landing folder through Bronze, Silver, Gold and the vault to the masked marts and grants](docs/img/dagster-asset-graph.svg)
+
 ### What runs where
 
 | | Databricks | Twin |
@@ -91,6 +93,8 @@ Gold and the bill carry `customer_id` as a pseudonym. Column masks hide 9 column
 but the engineer (the job's identity is listed as an engineer too). The auditor reads the vault
 like this ([ADR 0010](docs/adr/0010-column-masks-on-the-vault.md)):
 
+![Unity Catalog column masks and PII tags on the 9 personal columns of pii.customer_vault](docs/img/vault-column-masks.png)
+
 ```
 C000001 | *** | *** | ***@gmail.com | *** | NULL | *** | *** | *** | ES******************0833 | ES
 ```
@@ -105,6 +109,8 @@ freshness and completeness SLOs that Dagster checks on the twin
 ([ADR 0017](docs/adr/0017-slos-in-contracts-checked-by-dagster.md)). A Presidio scan fails CI on
 PII in generated data that no contract classifies
 ([ADR 0015](docs/adr/0015-pii-scan-with-presidio.md)).
+
+![Dagster's readings completeness check on Gold: 7 settled days, each at least 99% complete](docs/img/dagster-slo-checks.png)
 
 **Lineage.** Unity Catalog traces the monthly bill back through Gold and Silver:
 
